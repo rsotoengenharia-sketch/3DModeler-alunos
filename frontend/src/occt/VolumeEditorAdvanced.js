@@ -40,6 +40,7 @@ import {
   buildFaceFromPoints, // re-exportado adiante
   extrudeFace,
   revolveFace,
+  getWireFromFace,
   VolumeEditor,
 } from "./VolumeEditor.js";
 
@@ -55,6 +56,7 @@ export {
   buildFaceFromPoints,
   extrudeFace,
   revolveFace,
+  getWireFromFace,
   VolumeEditor,
 };
 
@@ -176,44 +178,86 @@ export function loftFaces(
  */
 export function boolOp(oc, shapeA, shapeB, type, quality = 0.1) {
   let op;
-  switch (type) {
-    case "fuse":
-      op = new oc.BRepAlgoAPI_Fuse_1();
-      break;
-    case "cut":
-      op = new oc.BRepAlgoAPI_Cut_1();
-      break;
-    case "common":
-      op = new oc.BRepAlgoAPI_Common_1();
-      break;
-    default:
+  let listArgs = null;
+  let listTools = null;
+
+  try {
+    // 1. Instancia o construtor correto tratando variações de build do WebAssembly
+    if (type === "fuse") {
+      op = oc.BRepAlgoAPI_Fuse_1 ? new oc.BRepAlgoAPI_Fuse_1() : new oc.BRepAlgoAPI_Fuse();
+    } else if (type === "cut") {
+      op = oc.BRepAlgoAPI_Cut_1 ? new oc.BRepAlgoAPI_Cut_1() : new oc.BRepAlgoAPI_Cut();
+    } else if (type === "common") {
+      op = oc.BRepAlgoAPI_Common_1 ? new oc.BRepAlgoAPI_Common_1() : new oc.BRepAlgoAPI_Common();
+    } else {
       console.error(`[VolumeEditor] boolOp: tipo desconhecido '${type}'.`);
       return null;
-  }
+    }
 
-  op.SetShape1(shapeA);
-  op.SetShape2(shapeB);
-  op.Build();
+    // 2. Prepara as coleções de listas exigidas pelo OpenCascade
+    listArgs = oc.TopTools_ListOfShape_1 ? new oc.TopTools_ListOfShape_1() : new oc.TopTools_ListOfShape();
+    listTools = oc.TopTools_ListOfShape_1 ? new oc.TopTools_ListOfShape_1() : new oc.TopTools_ListOfShape();
+    
+    if (listArgs.Append_1) listArgs.Append_1(shapeA); else listArgs.Append(shapeA);
+    if (listTools.Append_1) listTools.Append_1(shapeB); else listTools.Append(shapeB);
 
-  if (!op.IsDone()) {
-    console.error(`[VolumeEditor] boolOp '${type}': Build falhou.`);
+    // 3. Descobre dinamicamente os métodos compatíveis (Maiúsculo/Minúsculo)
+    const setArguments = op.SetArguments ? op.SetArguments.bind(op) : op.setArguments ? op.setArguments.bind(op) : null;
+    const setTools = op.SetTools ? op.SetTools.bind(op) : op.setTools ? op.setTools.bind(op) : null;
+
+    if (!setArguments || !setTools) {
+      throw new Error("Métodos de atribuição não mapeados no build do OCCT.");
+    }
+
+    // 4. Injeta as listas e executa a operação geométrica
+    setArguments(listArgs);
+    setTools(listTools);
+
+    if (typeof op.Build === "function") op.Build();
+    else if (typeof op.build === "function") op.build();
+
+    // 5. Valida se a operação foi concluída
+    const isDone = op.IsDone ? op.IsDone() : op.isDone ? op.isDone() : true;
+    if (!isDone) {
+      throw new Error(`Build geométrico do tipo '${type}' falhou.`);
+    }
+
+    const shapeMethod = op.Shape ? op.Shape.bind(op) : op.shape ? op.shape.bind(op) : null;
+    if (!shapeMethod) {
+      throw new Error("Método Shape não disponível no operador.");
+    }
+
+    const solid = shapeMethod();
+
+    // Limpa a memória alocada nas listas auxiliares do WASM
+    listArgs.delete();
+    listTools.delete();
     op.delete();
+
+    // 6. Triangula o sólido gerado para visualização no Three.js
+    const geometry = shapeToThreeMesh(oc, solid, quality);
+    if (!geometry) {
+      console.error(`[VolumeEditor] boolOp '${type}': triangulação falhou ou shape vazio.`);
+      if (typeof cleanupOCCT === "function") cleanupOCCT(solid);
+      return null;
+    }
+
+    return {
+      solid,
+      geometry,
+      dispose() {
+        if (typeof cleanupOCCT === "function") cleanupOCCT(solid);
+        geometry?.dispose();
+      },
+    };
+
+  } catch (error) {
+    console.error(`[VolumeEditor] Erro crítico em boolOp (${type}):`, error);
+    if (listArgs && typeof listArgs.delete === "function") listArgs.delete();
+    if (listTools && typeof listTools.delete === "function") listTools.delete();
+    if (op && typeof op.delete === "function") op.delete();
     return null;
   }
-
-  const solid = op.Shape();
-  op.delete();
-
-  const geometry = shapeToThreeMesh(oc, solid, quality);
-
-  return {
-    solid,
-    geometry,
-    dispose() {
-      cleanupOCCT(solid);
-      geometry?.dispose();
-    },
-  };
 }
 
 /** União de dois shapes (A ∪ B). */
@@ -663,15 +707,16 @@ export class VolumeBuilder {
   // ── Sketches ─────────────────────────────────────────────────────────────
 
   /**
-   * Adiciona um sketch planar.
+   * Adiciona um sketch (face ou wire).
    * O ID é acumulado em `_sketchIds` (usado por `.loft()`).
    *
    * @param {THREE.Vector3[]} points
    * @param {{ origin: THREE.Vector3, normal: THREE.Vector3 }} planeConfig
    * @param {number} [quality=0.1]
+   * @param {string} [tool='polyline']
    */
-  addSketch(points, planeConfig, quality = 0.1) {
-    const r = this._ed.addSketch(points, planeConfig, quality);
+  addSketch(points, planeConfig, quality = 0.1, tool = 'polyline') {
+    const r = this._ed.addSketch(points, planeConfig, quality, tool);
     if (!r) return this;
     return this._next({ sketchIds: [...this._sketchIds, r.id], lastId: r.id });
   }

@@ -23,7 +23,7 @@
  * Props:
  *   onCoordsChange(str)       — chamado a cada mousemove com "X: n, Y: n, Z: n"
  *   onCenterChange({x,y,z})   — chamado quando o usuário arrasta o TransformControl
- *   onSketchCommit(pts, cfg)  — chamado ao finalizar um desenho (Enter / duplo-clique)
+ *   onSketchCommit(pts, cfg, tool)  — chamado ao finalizar um desenho (Enter / duplo-clique)
  */
 
 import {
@@ -57,9 +57,18 @@ const COLOR_SELECTED = 0x0088ff;
 const SURFACE_COLOR          = 0x7dd3fc;
 const SURFACE_HOVER_COLOR    = 0xfbbf24;
 const SURFACE_SELECTED_COLOR = 0x2563eb;
+const SOLID_COLOR = 0x4488cc;
 
 const ENDPOINT_SNAP_PX             = 14;
 const ENDPOINT_FIRST_POINT_SNAP_PX = 24;
+
+// ── Material para sólidos ───────────────────────────────────────────────────
+const SOLID_MAT = new THREE.MeshStandardMaterial({
+  color: SOLID_COLOR,
+  metalness: 0.15,
+  roughness: 0.6,
+  side: THREE.DoubleSide,
+});
 
 /**
  * ThreeCanvas — componente de viewport 3D com ref encaminhado.
@@ -72,6 +81,8 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
     onToolChange,
     onSelectionCountChange,
     onSurfaceSelectChange,
+    onSolidPlaced,
+    onSolidClick,
   },
   ref,
 ) {
@@ -105,11 +116,16 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
   const onSelectionCountChangeRef   = useRef(onSelectionCountChange);
   const exportModelRef  = useRef(null);
   const importModelRef  = useRef(null);
+  const solidPlacementRef = useRef(null);
+  const onSolidPlacedRef = useRef(null);
+  const onSolidClickRef = useRef(null);
 
   // Mantém callbacks sempre atualizados sem re-executar o useEffect pesado
   useEffect(() => { onSketchCommitRef.current = onSketchCommit; }, [onSketchCommit]);
   useEffect(() => { onToolChangeRef.current = onToolChange; }, [onToolChange]);
   useEffect(() => { onSelectionCountChangeRef.current = onSelectionCountChange; }, [onSelectionCountChange]);
+  useEffect(() => { onSolidPlacedRef.current = onSolidPlaced; }, [onSolidPlaced]);
+  useEffect(() => { onSolidClickRef.current = onSolidClick; }, [onSolidClick]);
 
   // ── API Imperativa ─────────────────────────────────────────────────────────
   useImperativeHandle(ref, () => ({
@@ -148,6 +164,9 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
       cancelDrawingRef.current?.();
       clearSelectionRef.current?.();
       activeToolRef.current = tool;
+      if (tool !== "solid") {
+        solidPlacementRef.current = null;
+      }
       const isDrawing = tool !== "select";
       const tc = transformControlsRef.current;
       if (tc) {
@@ -155,6 +174,12 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
         tc.translate.enabled = allow;
         tc.rotate.enabled = allow;
       }
+    },
+    setSolidPlacement(params) {
+      solidPlacementRef.current = params;
+    },
+    setSolidClickCallback(callback) {
+      onSolidClickRef.current = callback;
     },
     generateSurfaceFromSelection() {
       return generateSurfaceRef.current?.() ?? false;
@@ -331,6 +356,7 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
     let   previewCurve = null;
     const committedLines = [];
     const surfaceMeshes  = [];
+    const solidMeshes    = [];
 
     const previewMat = new THREE.LineBasicMaterial({ color: 0xff8000 });
     const dotGeo     = new THREE.SphereGeometry(0.05, 8, 8);
@@ -340,9 +366,12 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
     const selectedLines = [];
     let hoveredSurface  = null;
     let selectedSurface = null;
+    let hoveredSolid    = null;
+    const selectedSolids = [];
 
     const isLineSelected   = (line) => selectedLines.includes(line);
     const getEditableLine  = ()     => selectedLines.length === 1 ? selectedLines[0] : null;
+    const isSolidSelected  = (solid) => selectedSolids.includes(solid);
 
     const syncSelectionCount = () => {
       onSelectionCountChangeRef.current?.(selectedLines.length);
@@ -363,6 +392,29 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
         return;
       }
       line.material.color.setHex(line === hoveredLine ? COLOR_HOVER : COLOR_NORMAL);
+    };
+
+    const updateSolidVisual = (solid) => {
+      if (!solid || !solid.material) return;
+      const material = Array.isArray(solid.material) ? solid.material[0] : solid.material;
+      if (!material) return;
+
+      if (isSolidSelected(solid)) {
+        material.color.setHex(COLOR_SELECTED);
+        material.emissive?.setHex(0x0066ff);
+      } else if (solid === hoveredSolid) {
+        material.color.setHex(0xcccccc);
+        material.emissive?.setHex(0x111111);
+      } else {
+        material.color.setHex(SOLID_COLOR);
+        material.emissive?.setHex(0x000000);
+      }
+    };
+
+    const getSceneSolidMeshes = () => {
+      return scene.children.filter(
+        (obj) => obj.isMesh && (obj.userData?.type === "solid" || obj.userData?.solidId),
+      );
     };
 
     const updateSurfaceVisual = (surface) => {
@@ -486,6 +538,16 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
       l.material.dispose();
     };
 
+    const removeSolidMesh = (mesh) => {
+      scene.remove(mesh);
+      mesh.geometry.dispose();
+      if (Array.isArray(mesh.material)) {
+        mesh.material.forEach((m) => m.dispose());
+      } else {
+        mesh.material.dispose();
+      }
+    };
+
     // Expõe subdivisão ao imperativeHandle
     applySubdivRef.current = (n, ratio) => {
       selectedLines.forEach((line) => {
@@ -506,8 +568,11 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
     const clearSelection = () => {
       selectedLines.forEach((line) => line.material.color.setHex(COLOR_NORMAL));
       selectedLines.length = 0;
+      selectedSolids.forEach((solid) => updateSolidVisual(solid));
+      selectedSolids.length = 0;
       hoveredLine    = null;
       hoveredSurface = null;
+      hoveredSolid   = null;
       if (selectedSurface) {
         const prev = selectedSurface;
         selectedSurface = null;
@@ -524,6 +589,7 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
     const syncSelectionVisuals = () => {
       committedLines.forEach(updateLineColor);
       surfaceMeshes.forEach(updateSurfaceVisual);
+      getSceneSolidMeshes().forEach(updateSolidVisual);
       const editableLine = getEditableLine();
       if (editableLine) showEditHandles(editableLine);
       else hideEditHandles();
@@ -562,6 +628,14 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
     const commitDrawing = () => {
       const tool = activeToolRef.current;
       if (drawPts.length >= 2) {
+        // For spline, close the curve if not already closed
+        if (tool === "spline") {
+          const first = drawPts[0];
+          const last = drawPts[drawPts.length - 1];
+          if (first.distanceTo(last) > 0.01) {
+            drawPts.push(first.clone());
+          }
+        }
         const capturedPts = drawPts.map((p) => p.clone());
         const nurbs       = buildNURBS(drawPts, tool);
         if (nurbs) {
@@ -579,7 +653,7 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
           onSketchCommitRef.current(capturedPts, {
             origin: pivot.position.clone(),
             normal,
-          });
+          }, tool);
         }
       }
       cancelDrawing();
@@ -736,12 +810,119 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
             hoveredSurface = null;
           }
 
+          if (!hoveredLine && !hoveredSurface) {
+            const solidRay = new THREE.Raycaster();
+            solidRay.setFromCamera(ndc, camera);
+            const solidHits = solidRay.intersectObjects(getSceneSolidMeshes(), false);
+            const nextSolid = solidHits.length > 0 ? solidHits[0].object : null;
+            if (hoveredSolid !== nextSolid) {
+              const prevSolid = hoveredSolid;
+              hoveredSolid = nextSolid;
+              if (prevSolid && !isSolidSelected(prevSolid)) updateSolidVisual(prevSolid);
+              if (hoveredSolid && !isSolidSelected(hoveredSolid)) updateSolidVisual(hoveredSolid);
+            }
+          } else if (hoveredSolid && !isSolidSelected(hoveredSolid)) {
+            updateSolidVisual(hoveredSolid);
+            hoveredSolid = null;
+          }
+
           renderer.domElement.style.cursor =
-            hoveredLine || hoveredSurface ? "pointer" : "default";
+            hoveredLine || hoveredSurface || hoveredSolid ? "pointer" : "default";
         } else {
           renderer.domElement.style.cursor = "crosshair";
         }
       });
+    };
+
+                const createSolidMesh = (scene, placement, point, pivotQuaternion, meshArray) => {
+      const openCascadeInstance = typeof oc !== 'undefined' ? oc : window.oc;
+      const material = SOLID_MAT.clone();
+      const type = placement.type;
+      const params = placement.params;
+      
+      let geometry = null;
+      let makeShape = null;
+      let solidShape = null;
+
+      // 1. Criação do Sólido Geométrico no Open CASCADE (WASM)
+      try {
+        if (openCascadeInstance) {
+          if (type === "cube") {
+            const s = Math.max(0.01, params.size);
+            makeShape = openCascadeInstance.BRepPrimAPI_MakeBox_2 ? new openCascadeInstance.BRepPrimAPI_MakeBox_2(s, s, s) : new openCascadeInstance.BRepPrimAPI_MakeBox_1(s, s, s);
+          } else if (type === "cylinder") {
+            const r = Math.max(0.01, params.radius);
+            const h = Math.max(0.01, params.height);
+            makeShape = openCascadeInstance.BRepPrimAPI_MakeCylinder_2 ? new openCascadeInstance.BRepPrimAPI_MakeCylinder_2(r, h) : new openCascadeInstance.BRepPrimAPI_MakeCylinder_1(r, h);
+          } else if (type === "sphere") {
+            const r = Math.max(0.01, params.radius);
+            makeShape = openCascadeInstance.BRepPrimAPI_MakeSphere_2 ? new openCascadeInstance.BRepPrimAPI_MakeSphere_2(r) : new openCascadeInstance.BRepPrimAPI_MakeSphere_1(r);
+          }
+
+          if (makeShape) {
+            solidShape = makeShape.Shape();
+            makeShape.delete(); // Libera memória WASM imediatamente
+          }
+        }
+      } catch (err) {
+        console.warn("[VolumeEditor] Erro interno no Open CASCADE. Usando fallback nativo do ThreeJS:", err);
+      }
+
+      // 2. Geração da Geometria do ThreeJS (Tenta usar o OCCT, se falhar ou não estiver disponível, usa as Geometrias do ThreeJS)
+      // Checa dinamicamente se a função utilitária global ou local de conversão está ativa
+      const triangulateFn = typeof shapeToThreeMesh === "function" ? shapeToThreeMesh : (window.shapeToThreeMesh || null);
+
+      if (solidShape && triangulateFn) {
+        try {
+          geometry = triangulateFn(openCascadeInstance, solidShape, 0.1);
+          if (geometry) {
+            // Centraliza o ponto pivô para os controles de translação/rotação funcionarem corretamente na tela
+            geometry.center(); 
+          }
+        } catch (meshErr) {
+          console.error("[VolumeEditor] Erro na triangulação da forma do Open CASCADE:", meshErr);
+          geometry = null;
+        }
+      }
+
+      // Fallback de Segurança Robusto: Garante a criação do objeto visual mesmo se o gerador WASM falhar
+      if (!geometry) {
+        if (type === "cube") {
+          const size = Math.max(0.01, params.size);
+          geometry = new THREE.BoxGeometry(size, size, size);
+        } else if (type === "cylinder") {
+          const radius = Math.max(0.01, params.radius);
+          const height = Math.max(0.01, params.height);
+          geometry = new THREE.CylinderGeometry(radius, radius, height, 32);
+        } else if (type === "sphere") {
+          const radius = Math.max(0.01, params.radius);
+          geometry = new THREE.SphereGeometry(radius, 32, 24);
+        }
+      }
+
+      // 3. Montagem Final do Mesh e Vinculação de Atributos
+      const mesh = new THREE.Mesh(geometry, material);
+      
+      mesh.userData = { 
+        type: "solid", 
+        solidType: placement.type, 
+        params: placement.params 
+      };
+      
+      // Injeta a referência geométrica nos escopos necessários para o boolOp
+      if (solidShape) {
+        mesh.solid = solidShape;
+        mesh.userData.solid = solidShape;
+      }
+
+      // 4. Posicionamento e Injeção no Cenário 3D
+      if (point) mesh.position.copy(point);
+      if (pivotQuaternion) mesh.quaternion.copy(pivotQuaternion);
+
+      scene.add(mesh);
+      if (meshArray) meshArray.push(mesh);
+
+      return mesh;
     };
 
     const onPointerDown = (e) => {
@@ -775,6 +956,37 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
 
       const tool = activeToolRef.current;
 
+      if (tool === "solid") {
+        const worldPoint = resolveSnapPoint(
+          getPlanePoint(e.clientX, e.clientY),
+          e.clientX,
+          e.clientY,
+          drawPts.length === 0
+            ? {
+                pixelTolerance: ENDPOINT_FIRST_POINT_SNAP_PX,
+                worldTolerance: Math.max(0.3, spacingRef.current * 0.8),
+              }
+            : undefined,
+        );
+        const placement = solidPlacementRef.current;
+        if (worldPoint && placement) {
+          console.log("[Solid] Posicionando sólido em:", worldPoint, "com placement:", placement);
+          const mesh = createSolidMesh(scene, placement, worldPoint, pivot.quaternion, solidMeshes);
+          if (mesh) {
+            console.log("[Solid] Sólido adicionado à cena. Total na cena:", scene.children.length);
+            onSolidPlacedRef.current?.();
+          } else {
+            console.error("[Solid] Falha ao criar mesh");
+          }
+          solidPlacementRef.current = null;
+          activeToolRef.current = "select";
+          onToolChangeRef.current?.("select");
+        } else {
+          console.warn("[Solid] worldPoint ou placement inválidos", { worldPoint, placement });
+        }
+        return;
+      }
+
       if (tool === "select" || !tool) {
         if (tool === "select" && committedLines.length > 0) {
           const pickRay = new THREE.Raycaster();
@@ -788,6 +1000,8 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
               selectedSurface = null;
               updateSurfaceVisual(prev);
             }
+            selectedSolids.forEach((solid) => updateSolidVisual(solid));
+            selectedSolids.length = 0;
             const line          = lineHits[0].object;
             const selectedIndex = selectedLines.indexOf(line);
             if (selectedIndex >= 0) selectedLines.splice(selectedIndex, 1);
@@ -804,6 +1018,8 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
             if (surfaceHits.length > 0) {
               selectedLines.length = 0;
               hoveredLine = null;
+              selectedSolids.forEach((solid) => updateSolidVisual(solid));
+              selectedSolids.length = 0;
               const nextSurface = surfaceHits[0].object;
               if (selectedSurface === nextSurface) {
                 const prev = selectedSurface;
@@ -818,6 +1034,32 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
               syncSelectionVisuals();
               return;
             }
+          }
+
+          const solidRay = new THREE.Raycaster();
+          solidRay.setFromCamera(getNDC(e.clientX, e.clientY), camera);
+          const solidHits = solidRay.intersectObjects(getSceneSolidMeshes(), false);
+          if (solidHits.length > 0) {
+            if (selectedSurface) {
+              const prev = selectedSurface;
+              selectedSurface = null;
+              updateSurfaceVisual(prev);
+            }
+            selectedLines.length = 0;
+            hoveredLine = null;
+            const nextSolid = solidHits[0].object;
+            const selectedIndex = selectedSolids.indexOf(nextSolid);
+            if (selectedIndex >= 0) {
+              selectedSolids.splice(selectedIndex, 1);
+            } else {
+              selectedSolids.push(nextSolid);
+            }
+            updateSolidVisual(nextSolid);
+            if (nextSolid.userData?.solidId) {
+              onSolidClickRef.current?.(nextSolid.userData.solidId);
+            }
+            syncSelectionVisuals();
+            return;
           }
 
           clearSelection();
@@ -913,6 +1155,12 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
           removeSurfaceMesh(mesh);
           syncSelectionCount();
         }
+        solidMeshes.forEach((solid) => {
+          scene.remove(solid);
+          solid.geometry.dispose();
+          solid.material.dispose();
+        });
+        solidMeshes.length = 0;
         return;
       }
       if (e.key.toLowerCase() === "c") {
@@ -921,6 +1169,12 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
         committedLines.length = 0;
         surfaceMeshes.forEach(removeSurfaceMesh);
         surfaceMeshes.length = 0;
+        solidMeshes.forEach((solid) => {
+          scene.remove(solid);
+          solid.geometry.dispose();
+          solid.material.dispose();
+        });
+        solidMeshes.length = 0;
         cancelDrawing();
       }
     };
@@ -966,7 +1220,15 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
       translateControls.dispose();
       rotateControls.dispose();
       orbitControls.dispose();
+      SOLID_MAT.dispose();
       renderer.dispose();
+
+      solidMeshes.forEach((solid) => {
+        scene.remove(solid);
+        solid.geometry.dispose();
+        solid.material.dispose();
+      });
+      solidMeshes.length = 0;
 
       scene.traverse((o) => {
         if (o.geometry) o.geometry.dispose();

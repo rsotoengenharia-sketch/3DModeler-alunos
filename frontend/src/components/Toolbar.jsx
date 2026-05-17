@@ -44,6 +44,7 @@ export default function Toolbar({
   selectedCurveCount,
   onGenerateSurface,
   onOpenSubdiv,
+  onOpenSolid,
   volumeOpen,
   onVolumeToggle,
   surfaceSelected,
@@ -96,6 +97,26 @@ export default function Toolbar({
 
       {/* Separador visual */}
       <div style={{ height: 1, background: "#444", margin: "4px 0" }} />
+
+      <button
+        title="Solid: adicionar sólido primitivo (cubo, cilindro ou esfera) e posicionar com clique"
+        onClick={onOpenSolid}
+        style={{
+          width: 60,
+          height: 44,
+          background: "#222",
+          color: "#a6f",
+          border: "1px solid #7c3aed",
+          borderRadius: 4,
+          cursor: "pointer",
+          fontFamily: "monospace",
+          fontSize: "0.68rem",
+          fontWeight: "bold",
+          userSelect: "none",
+        }}
+      >
+        Solid
+      </button>
 
       <button
         title={

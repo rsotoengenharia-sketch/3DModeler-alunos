@@ -22,7 +22,8 @@
  *   pendingSketch    — { points, planeConfig } enviado pelo ThreeCanvas ao commitar desenho
  *   onSketchConsumed — callback chamado depois que o sketch pendente for processado
  */
-import { useState, useRef, useEffect, useCallback } from "react";
+
+import { useState, useEffect, useRef, forwardRef, useImperativeHandle, useCallback } from "react";
 import * as THREE from "three";
 import { VolumeEditorAdvanced, initOCCT } from "../occt/VolumeEditorAdvanced.js";
 
@@ -75,6 +76,56 @@ const SOLID_MAT = new THREE.MeshStandardMaterial({
   roughness: 0.6,
   side: THREE.DoubleSide,
 });
+
+/**
+ * Paleta de cores para sólidos. Cores vibrantes e distintas para boa visualização.
+ */
+const SOLID_COLORS = [
+  0x4488cc, // Azul padrão
+  0x88cc44, // Verde
+  0xcc8844, // Laranja
+  0xcc4488, // Rosa
+  0x8844cc, // Roxo
+  0x44cc88, // Verde azulado
+  0xcccc44, // Amarelo
+  0x44cccc, // Ciano
+  0xcc4444, // Vermelho
+  0x4444cc, // Azul escuro
+  0x44cc44, // Verde claro
+  0xcc44cc, // Magenta
+];
+
+/**
+ * Contador para atribuir cores sequenciais aos sólidos.
+ */
+let solidColorIndex = 0;
+
+/**
+ * Gera uma cor para um novo sólido. Usa paleta sequencial para garantir
+ * boa distinção visual entre sólidos consecutivos.
+ *
+ * @returns {number} Cor em formato hexadecimal (0xRRGGBB)
+ */
+function getNextSolidColor() {
+  const color = SOLID_COLORS[solidColorIndex % SOLID_COLORS.length];
+  solidColorIndex++;
+  return color;
+}
+
+/**
+ * Cria um material para sólido com a cor especificada.
+ *
+ * @param {number} color - Cor em formato hexadecimal (0xRRGGBB)
+ * @returns {THREE.MeshStandardMaterial} Material configurado
+ */
+function createSolidMaterial(color) {
+  return new THREE.MeshStandardMaterial({
+    color: color,
+    metalness: 0.15,
+    roughness: 0.6,
+    side: THREE.DoubleSide,
+  });
+}
 
 // ── Estilos ───────────────────────────────────────────────────────────────────
 // Objeto centralizado de estilos inline. Usar funções para estilos dinâmicos
@@ -168,11 +219,17 @@ const S = {
     fontSize: "0.78rem",
     boxSizing: "border-box",
   },
+  content: {
+    flex: 1,
+    overflowY: "auto",
+    paddingRight: 6,
+  },
   slider: { width: "100%", accentColor: "#4a7abf" },
   historyList: {
     flex: 1,
     overflowY: "auto",
     padding: "4px 0",
+    minHeight: 120,
   },
   historyItem: (active) => ({
     display: "flex",
@@ -206,15 +263,24 @@ const S = {
  * Cria um `THREE.Mesh` a partir de uma BufferGeometry OCCT e o adiciona à cena.
  * Registra o mesh no `meshMap` (opId → Mesh) para remoção futura.
  *
- * @param {THREE.Scene}          scene
+ * @param {THREE.Scene} scene
  * @param {THREE.BufferGeometry} geometry - Geometria triangulada pelo OCCT
- * @param {string}               id       - ID da operação (usado como mesh.name)
+ * @param {string} id - ID da operação (usado como mesh.name)
  * @param {Map<string, THREE.Mesh>} meshMap
+ * @param {number} [color] - Cor opcional em formato hexadecimal (0xRRGGBB)
  */
-function addMeshToScene(scene, geometry, id, meshMap) {
+function addMeshToScene(scene, geometry, id, meshMap, color) {
   if (!geometry || !scene) return;
-  const mesh = new THREE.Mesh(geometry, SOLID_MAT);
+
+  // Se não foi especificada uma cor, gera uma nova
+  if (color === undefined) {
+    color = getNextSolidColor();
+  }
+
+  const material = createSolidMaterial(color);
+  const mesh = new THREE.Mesh(geometry, material);
   mesh.name = id;
+  mesh.userData = { solidColor: color, solidId: id }; // Armazena cor e ID para referência
   scene.add(mesh);
   meshMap.set(id, mesh);
 }
@@ -242,10 +308,11 @@ function removeMeshFromScene(scene, id, meshMap) {
  *
  * Props:
  *   canvasRef        — ref para ThreeCanvas (expõe getScene / getPivot)
- *   pendingSketch    — { points, planeConfig } enviado pelo ThreeCanvas ao commitar desenho
+ *   pendingSketch    — { points, planeConfig, tool } enviado pelo ThreeCanvas ao commitar desenho
  *   onSketchConsumed — callback chamado depois que o sketch pendente for processado
  */
-export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsumed }) {
+export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsumed, registerAddPrimitive }) {
+
   // ── Refs do engine OCCT ──────────────────────────────────────────────────
   /** Instância de VolumeEditorAdvanced (inicializada de forma assíncrona). */
   const edRef   = useRef(null);
@@ -264,17 +331,42 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
   /** Operação booleana em andamento: "fuse" | "cut" | "common" | null */
   const [activeOp,   setActiveOp]   = useState(null);
   /** Parâmetros editáveis pelo usuário (distância de extrusão, ângulo e eixo de revolução). */
-  const [params,     setParams]     = useState({ distance: 20, angle: 360, axis: "Y" });
+  const [params,     setParams]     = useState({ 
+    distance: 20, 
+    angle: 360, 
+    axis: "Y"
+  });
   /** ID do segundo sólido selecionado numa operação booleana (o "tool shape"). */
   const [boolTarget, setBoolTarget] = useState(null);
 
-  // ── Inicialização do OCCT (executa uma vez ao montar) ─────────────────────
 
+  // ── Ponte de comunicação para receber sólidos primitivos do ThreeGrid ──
+  useEffect(() => {
+    if (typeof registerAddPrimitive === "function") {
+      registerAddPrimitive((mesh) => {
+        if (!mesh) return;
+        const entryId = mesh.uuid || `solid_${Date.now()}`;
+        const solidType = mesh.userData?.solidType || "cube";
+        
+        const newEntry = {
+          id: entryId,
+          type: solidType, // Guarda se é 'cube', 'cylinder' ou 'sphere'
+          solid: mesh.solid || mesh.userData?.solid, // Sólido do Open CASCADE para rodar o boolOp
+          geometry: mesh.geometry,
+          mesh: mesh
+        };
+
+        setHistory((prev) => [...prev, newEntry]);
+        setSelectedId(entryId);
+      });
+    }
+  }, [registerAddPrimitive]);
+
+
+  // ── Inicialização do OCCT (executa uma vez ao montar) ─────────────────────
   useEffect(() => {
     let cancelled = false;
 
-    // `VolumeEditorAdvanced.create()` inicializa o kernel WASM de forma assíncrona.
-    // Isso pode levar alguns segundos na primeira carga (carrega ~30 MB de WASM).
     VolumeEditorAdvanced.create().then((ed) => {
       if (cancelled) { ed.dispose(); return; }
       edRef.current = ed;
@@ -286,16 +378,15 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
 
     return () => {
       cancelled = true;
-      // Remove todos os meshes da cena ao desmontar o painel
       const scene = canvasRef.current?.getScene();
       if (scene) {
         meshMap.current.forEach((mesh) => scene.remove(mesh));
       }
-      // Libera shapes OCCT do heap WASM
       edRef.current?.dispose();
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
 
   // ── Atualização do histórico exibido ─────────────────────────────────────
 
@@ -327,17 +418,28 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
     const scene = canvasRef.current?.getScene();
     if (!ed || !scene) return;
 
-    const { points, planeConfig } = pendingSketch;
+    const { points, planeConfig, tool } = pendingSketch;
     setStatus(`Adicionando sketch com ${points.length} pontos...`);
 
-    const r = ed.addSketch(points, planeConfig);
-    if (r) {
-      addMeshToScene(scene, r.geometry, r.id, meshMap.current);
-      setSelectedId(r.id);
-      refreshHistory();
-      setStatus(`Sketch adicionado (${points.length} pts). Escolha uma operação de volume.`);
-    } else {
-      setStatus("Falha ao criar sketch. Tente com mais pontos.");
+    try {
+      const r = ed.addSketch(points, planeConfig, undefined, tool);
+      if (r) {
+        if (r.geometry) {
+          addMeshToScene(scene, r.geometry, r.id, meshMap.current);
+        } else {
+          setStatus("Sketch adicionado sem preview gráfico. Use Extrudar para criar sólido.");
+        }
+        setSelectedId(r.id);
+        refreshHistory();
+        if (r.geometry) {
+          setStatus(`Sketch adicionado (${points.length} pts). Escolha uma operação de volume.`);
+        }
+      } else {
+        setStatus("Falha ao criar sketch. Tente com mais pontos.");
+      }
+    } catch (err) {
+      console.error("[VolumeEditorUI] addSketch falhou:", err.message, err.stack);
+      setStatus("Erro ao criar sketch. Verifique o desenho e tente novamente.");
     }
 
     onSketchConsumed?.();
@@ -347,6 +449,32 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
 
   /** Atalho para obter a THREE.Scene atual (pode ser null se o canvas desmontou). */
   const getScene = () => canvasRef.current?.getScene();
+
+  const handleSolidClickFromCanvas = useCallback((solidId) => {
+    if (activeOp && selectedId && solidId !== selectedId) {
+      // Segundo clique em modo booleano
+      setBoolTarget(solidId);
+      setStatus(`✓ Ferramenta selecionada (clique na viewport). Clique em 'Confirmar' para executar.`);
+    } else if (activeOp && !selectedId) {
+      // Primeiro clique em modo booleano
+      setSelectedId(solidId);
+      setStatus(`✓ Base selecionada (clique na viewport). Agora clique no segundo sólido.`);
+    } else {
+      setSelectedId(solidId);
+    }
+  }, [activeOp, selectedId]);
+
+  // ── Conecta seleção de sólidos no canvas ao painel booleano ───────────────
+  useEffect(() => {
+    const canvasApi = canvasRef.current;
+    if (!canvasApi || typeof canvasApi.setSolidClickCallback !== "function") return;
+    canvasApi.setSolidClickCallback(handleSolidClickFromCanvas);
+    return () => {
+      if (canvasApi.setSolidClickCallback) {
+        canvasApi.setSolidClickCallback(null);
+      }
+    };
+  }, [canvasRef, handleSolidClickFromCanvas]);
 
   // ── Operações volumétricas ────────────────────────────────────────────────
 
@@ -415,12 +543,12 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
    */
   const startBoolOp = (opName) => {
     if (!selectedId) {
-      setStatus("Selecione o shape BASE no histórico, depois clique na operação booleana.");
+      setStatus("⚠ Selecione um sólido (base) no histórico, depois clique em uma operação booleana.");
       return;
     }
     setActiveOp(opName);
     setBoolTarget(null);
-    setStatus(`Operação: ${OP_LABELS[opName]}. Agora selecione o shape FERRAMENTA no histórico.`);
+    setStatus(`→ ${OP_LABELS[opName]}: Base selecionada (#${selectedId.split("_")[1]}). Clique no sólido ferramenta no histórico.`);
   };
 
   const confirmBoolOp = () => {
@@ -430,12 +558,15 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
       setStatus("Selecione base e ferramenta antes de confirmar.");
       return;
     }
-    setStatus(`Executando ${OP_LABELS[activeOp]}...`);
+    setStatus(`⏳ Executando ${OP_LABELS[activeOp]}...`);
     let r = null;
     if (activeOp === "fuse")   r = ed.union(selectedId, boolTarget);
     if (activeOp === "cut")    r = ed.subtract(selectedId, boolTarget);
     if (activeOp === "common") r = ed.intersect(selectedId, boolTarget);
-    if (!r) { setStatus("Falha na operação booleana."); return; }
+    if (!r) {
+      setStatus(`✕ Falha na ${OP_LABELS[activeOp]}. Verifique se os sólidos são válidos.`);
+      return;
+    }
     removeMeshFromScene(scene, selectedId, meshMap.current);
     removeMeshFromScene(scene, boolTarget, meshMap.current);
     addMeshToScene(scene, r.geometry, r.id, meshMap.current);
@@ -443,7 +574,7 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
     setBoolTarget(null);
     setActiveOp(null);
     refreshHistory();
-    setStatus(`${OP_LABELS[activeOp]} concluída.`);
+    setStatus(`✓ ${OP_LABELS[activeOp]} concluída! Novo sólido: #${r.id.split("_")[1]}`);
   };
 
   const cancelBoolOp = () => {
@@ -461,7 +592,11 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
     if (activeOp && selectedId && id !== selectedId) {
       // Segundo clique no modo booleano → define o shape ferramenta
       setBoolTarget(id);
-      setStatus(`Ferramenta selecionada. Clique em 'Confirmar' para executar.`);
+      setStatus(`✓ Ferramenta selecionada. Clique em 'Confirmar' para executar a ${OP_LABELS[activeOp]}.`);
+    } else if (activeOp && !selectedId) {
+      // Primeiro clique em modo booleano
+      setSelectedId(id);
+      setStatus(`✓ Base selecionada (${id.split("_")[1]}). Agora selecione a ferramenta.`);
     } else {
       setSelectedId(id);
     }
@@ -515,9 +650,9 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
     <div style={S.panel}>
       {/* Header */}
       <div style={S.header}>◈ Editor de Volume 3D</div>
-
-      {/* Sketch section */}
-      <div style={S.section}>
+      <div style={S.content}>
+        {/* Sketch section */}
+        <div style={S.section}>
         <div style={S.sectionTitle}>Sketch</div>
         <div style={S.row}>
           <button
@@ -603,15 +738,30 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
 
       {/* Boolean section */}
       <div style={S.section}>
-        <div style={S.sectionTitle}>Booleanas</div>
+        <div style={S.sectionTitle}>Operações Booleanas</div>
         {activeOp ? (
           <>
-            <div style={{ color: "#fa4", fontSize: "0.72rem", marginBottom: 4 }}>
-              {boolTarget
-                ? `Base: ${selectedId?.split("_")[1]} / Ferramenta: ${boolTarget?.split("_")[1]}`
-                : "Selecione o shape FERRAMENTA no histórico abaixo."}
+            <div style={{
+              background: "#1a2a2a",
+              padding: "6px 8px",
+              borderRadius: 3,
+              marginBottom: 8,
+              border: "1px solid #3a5a7a",
+            }}>
+              <div style={{ color: "#8af", fontSize: "0.7rem", textTransform: "uppercase", marginBottom: 4 }}>
+                {OP_LABELS[activeOp]}
+              </div>
+              <div style={{ fontSize: "0.72rem", lineHeight: 1.5 }}>
+                <div style={{ color: "#4a8" }}>● BASE: #{selectedId?.split("_")[1]}</div>
+                <div style={{
+                  color: boolTarget ? "#fa4" : "#555",
+                  marginTop: 3,
+                }}>
+                  ◐ FERRAMENTA: {boolTarget ? `#${boolTarget?.split("_")[1]}` : "(nenhuma)"}
+                </div>
+              </div>
             </div>
-            <div style={S.row}>
+            <div style={{ ...S.row, marginBottom: 0 }}>
               <button style={S.btnGreen(!!boolTarget)} onClick={confirmBoolOp} disabled={!boolTarget}>
                 ✓ Confirmar
               </button>
@@ -619,11 +769,52 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
             </div>
           </>
         ) : (
-          <div style={S.row}>
-            <button style={S.btn(false)} onClick={() => startBoolOp("fuse")}   disabled={!ready}>∪ União</button>
-            <button style={S.btn(false)} onClick={() => startBoolOp("cut")}    disabled={!ready}>∖ Subtr.</button>
-            <button style={S.btn(false)} onClick={() => startBoolOp("common")} disabled={!ready}>∩ Inters.</button>
-          </div>
+          <>
+            <div style={{ fontSize: "0.7rem", color: "#777", marginBottom: 6, lineHeight: 1.4 }}>
+              Selecione 2 sólidos: 1º (base) + 2º (ferramenta). Clique em um botão abaixo para iniciar.
+            </div>
+            <div style={S.row}>
+              <button
+                style={S.btn(!ready || !selectedId, "#3a7a4a")}
+                onClick={() => startBoolOp("fuse")}
+                disabled={!ready || !selectedId}
+                title="Combine dois sólidos (A ∪ B)"
+              >
+                ∪ União
+              </button>
+              <button
+                style={S.btn(!ready || !selectedId, "#7a3a3a")}
+                onClick={() => startBoolOp("cut")}
+                disabled={!ready || !selectedId}
+                title="Remova B de A (A − B)"
+              >
+                ∖ Subt.
+              </button>
+              <button
+                style={S.btn(!ready || !selectedId, "#3a4a7a")}
+                onClick={() => startBoolOp("common")}
+                disabled={!ready || !selectedId}
+                title="Intersecção (A ∩ B)"
+              >
+                ∩ Inter.
+              </button>
+            </div>
+            <div style={{
+              fontSize: "0.65rem",
+              color: "#555",
+              marginTop: 4,
+              padding: "4px 4px",
+              background: "#0a0a0a",
+              borderRadius: 2,
+              lineHeight: 1.3,
+            }}>
+              <strong style={{ color: "#7a7" }}>União:</strong> Combine sólidos
+              <br />
+              <strong style={{ color: "#a77" }}>Subtração:</strong> Furo/corte
+              <br />
+              <strong style={{ color: "#77a" }}>Interseção:</strong> Comum aos dois
+            </div>
+          </>
         )}
       </div>
 
@@ -643,14 +834,19 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
               <div
                 key={op.id}
                 style={{
-                  ...S.historyItem(isBase),
+                  ...S.historyItem(isBase || isTool),
+                  background: isTool ? "rgba(255, 170, 68, 0.1)" : isBase ? "rgba(68, 170, 255, 0.1)" : "transparent",
                   color: isTool ? "#fa4" : isBase ? "#8af" : "#777",
                   borderLeft: `3px solid ${isTool ? "#fa4" : isBase ? "#4a7abf" : "transparent"}`,
+                  cursor: "pointer",
+                  transition: "all 0.2s ease",
                 }}
                 onClick={() => handleHistoryClick(op.id)}
-                title={op.id}
+                title={`ID: ${op.id}\n${activeOp ? (isBase ? "BASE da operação" : isTool ? "FERRAMENTA da operação" : "Clique para usar como ferramenta") : "Clique para selecionar"}`}
               >
-                <span style={{ fontSize: "1rem" }}>{OP_ICONS[op.type] ?? "?"}</span>
+                <span style={{ fontSize: "1rem", minWidth: 16 }}>
+                  {isTool ? "◆" : isBase ? "✓" : OP_ICONS[op.type] ?? "?"}
+                </span>
                 <span>{OP_LABELS[op.type] ?? op.type}</span>
                 <span style={{ marginLeft: "auto", color: "#444", fontSize: "0.68rem" }}>
                   #{op.id.split("_")[1]}
@@ -672,7 +868,7 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
         </button>
       </div>
 
-      {/* Undo / Redo */}
+     {/* Undo / Redo */}
       <div style={S.undoBar}>
         <button style={S.btn(false)} onClick={handleUndo} disabled={!ready}>
           ← Desfazer
@@ -681,9 +877,10 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
           Refazer →
         </button>
       </div>
+      </div>
 
       {/* Status bar */}
       <div style={S.status}>{status}</div>
     </div>
-  );
-}
+  ); // <-- ADICIONE O PARÊNTESE E O PONTO E VÍRGULA AQUI!
+}    // <-- APENAS A CHAVE DE FECHAMENTO DA FUNÇÃO PRINCIPAL AQUI!

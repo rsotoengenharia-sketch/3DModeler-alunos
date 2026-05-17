@@ -53,6 +53,8 @@ import * as THREE from "three";
 // which has a static `import wasmFile from "*.wasm"` (ESM WASM proposal)
 // that Vite 6 does not support. The glue itself uses locateFile() at runtime.
 import initOpenCascade from "opencascade.js/dist/opencascade.wasm.js";
+import { makeSpline } from "../curves/NURBSBuilders.js";
+import { nurbsCurveToOCCT } from "./CurveEditor.js";
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // SINGLETON OCCT
@@ -324,9 +326,27 @@ export function wireToFace(oc, wire, pln) {
   return null;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// API PÚBLICA — BLOCO 4: SHAPE → THREE.BufferGeometry
-// ═══════════════════════════════════════════════════════════════════════════════
+/**
+ * Extrai o wire externo de uma face planar.
+ *
+ * @param {import('opencascade.js').OpenCascadeInstance} oc
+ * @param {object} face TopoDS_Face
+ * @returns {object | null} TopoDS_Wire
+ */
+export function getWireFromFace(oc, face) {
+  const explorer = new oc.TopExp_Explorer_2(
+    face,
+    oc.TopAbs_ShapeEnum.TopAbs_WIRE,
+    oc.TopAbs_ShapeEnum.TopAbs_SHAPE,
+  );
+  if (explorer.More()) {
+    const wire = oc.TopoDS.Wire_1(explorer.Current());
+    explorer.delete();
+    return wire;
+  }
+  explorer.delete();
+  return null;
+}
 
 /**
  * Triangula qualquer `TopoDS_Shape` OCCT e retorna uma `THREE.BufferGeometry`.
@@ -865,24 +885,68 @@ export class VolumeEditor {
    * @param {THREE.Vector3[]} points      Contorno do sketch (mínimo 3).
    * @param {{ origin: THREE.Vector3, normal: THREE.Vector3 }} planeConfig
    * @param {number} [quality=0.1]        Deflexão para preview.
-   * @returns {{ id: string, face: object, geometry: THREE.BufferGeometry, dispose: ()=>void } | null}
+   * @param {string} [tool='polyline']    Ferramenta usada para desenhar.
+   * @returns {{ id: string, shape: object, geometry: THREE.BufferGeometry, dispose: ()=>void } | null}
    */
-  addSketch(points, planeConfig, quality = 0.1) {
+  addSketch(points, planeConfig, quality = 0.1, tool = 'polyline') {
     const oc = this._oc;
 
     const { pln, ax3 } = buildGpPln(oc, planeConfig.origin, planeConfig.normal);
-    const wire = pointsToOCCTWire(oc, points, pln);
-    if (!wire) {
-      cleanupOCCT(pln, ax3);
-      return null;
+    let wire;
+    if (tool === 'spline') {
+      // Create smooth NURBS curve for spline
+      const nurbs = makeSpline(points);
+      const curveResult = nurbsCurveToOCCT(oc, nurbs);
+      if (!curveResult) {
+        cleanupOCCT(pln, ax3);
+        return null;
+      }
+      const curveHandle = new oc.Handle_Geom_Curve_2(curveResult.handle.get());
+      const edge = new oc.BRepBuilderAPI_MakeEdge_24(curveHandle);
+      if (!edge.IsDone()) {
+        cleanupOCCT(curveHandle);
+        curveResult.dispose();
+        cleanupOCCT(pln, ax3);
+        return null;
+      }
+      wire = new oc.BRepBuilderAPI_MakeWire_1();
+      const ocEdge = edge.Edge();
+      wire.Add_1(ocEdge);
+      if (!wire.IsDone()) {
+        cleanupOCCT(ocEdge, edge, curveHandle);
+        curveResult.dispose();
+        cleanupOCCT(pln, ax3);
+        return null;
+      }
+      wire = wire.Wire();
+      cleanupOCCT(ocEdge, edge, curveHandle);
+      curveResult.dispose();
+    } else {
+      wire = pointsToOCCTWire(oc, points, pln);
+      if (!wire) {
+        cleanupOCCT(pln, ax3);
+        return null;
+      }
     }
 
     const face = wireToFace(oc, wire, pln);
-    cleanupOCCT(pln, ax3, wire);
-    if (!face) return null;
+    let shape, geometry;
+    if (face) {
+      cleanupOCCT(pln, ax3, wire);
+      shape = face;
+      geometry = shapeToThreeMesh(oc, face, quality);
+    } else {
+      // Open wire (e.g., spline), store the wire for surface extrusion
+      cleanupOCCT(pln, ax3);
+      shape = wire;
+      geometry = shapeToThreeMesh(oc, wire, quality);
+      if (!geometry && points.length >= 2) {
+        geometry = new THREE.BufferGeometry().setFromPoints(points);
+      }
+    }
 
-    const geometry = shapeToThreeMesh(oc, face, quality);
     const id = this._genId();
+    const shapeType = face ? "face" : "wire";
 
     this._commit({
       id,
@@ -891,17 +955,19 @@ export class VolumeEditor {
       params: {
         points: points.map((p) => p.clone()),
         planeConfig: this._clonePlane(planeConfig),
+        tool,
+        shapeType,
       },
-      shape: face,
+      shape,
       geometry,
     });
 
     return {
       id,
-      face,
+      shape,
       geometry,
       dispose: () => {
-        cleanupOCCT(face);
+        cleanupOCCT(shape);
         geometry?.dispose();
       },
     };
@@ -919,8 +985,26 @@ export class VolumeEditor {
     const sketch = this._findSketch(sketchId);
     if (!sketch) return null;
 
+    let shapeToExtrude = sketch.shape;
+    if (sketch.params.shapeType !== 'face') {
+      const { pln, ax3 } = buildGpPln(
+        this._oc,
+        sketch.params.planeConfig.origin,
+        sketch.params.planeConfig.normal,
+      );
+      const face = wireToFace(this._oc, sketch.shape, pln);
+      cleanupOCCT(pln, ax3);
+      if (!face) {
+        console.error(
+          "[VolumeEditor] extrude: não foi possível criar uma face a partir do wire.",
+        );
+        return null;
+      }
+      shapeToExtrude = face;
+    }
+
     const extNormal = options.normal ?? sketch.params.planeConfig.normal;
-    const result = extrudeFace(this._oc, sketch.shape, distanceOrVec, {
+    const result = extrudeFace(this._oc, shapeToExtrude, distanceOrVec, {
       normal: extNormal,
       quality: options.quality ?? 0.1,
     });

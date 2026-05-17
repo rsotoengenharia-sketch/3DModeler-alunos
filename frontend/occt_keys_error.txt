@@ -1,0 +1,3 @@
+RuntimeError: abort(Error: ENOENT: no such file or directory, open 'C:\Users\Win 11\3DModeler-alunos\frontend\file:\C:\Users\Win%2011\3DModeler-alunos\frontend\opencascade.wasm.wasm'). Build with -s ASSERTIONS=1 for more info.
+    at abort (file:///C:/Users/Win%2011/3DModeler-alunos/frontend/node_modules/opencascade.js/dist/opencascade.wasm.js:11:11711)
+    at getBinary (file:///C:/Users/Win%2011/3DModeler-alunos/frontend/node_modules/opencascade.js/dist/opencascade.wasm.js:11:12426)

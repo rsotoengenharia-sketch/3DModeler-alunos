@@ -31,6 +31,7 @@ import VolumeEditorUI from "./components/VolumeEditorUI";
 import ViewCube from "./components/ViewCube";
 import CurveSubdivDialog from "./components/CurveSubdivDialog";
 import SurfaceMeshPanel from "./components/SurfaceMeshPanel";
+import SolidDialog from "./components/SolidDialog";
 
 /**
  * ThreeGrid — componente principal da aplicação.
@@ -75,6 +76,8 @@ export default function ThreeGrid() {
   const [pendingSketch, setPendingSketch] = useState(null);
   /** Quantidade de curvas selecionadas no canvas. */
   const [selectedCurveCount, setSelectedCurveCount] = useState(0);
+  // Adicione esta linha junto com os outros useStates do ThreeGrid.jsx
+  const [addPrimitiveFn, setAddPrimitiveFn] = useState(null);
 
   // ── Ref para a API imperativa do ThreeCanvas ───────────────────────────────
   /**
@@ -83,6 +86,10 @@ export default function ThreeGrid() {
    *   setGridVisible, setGridSize, setPlane, getScene, getPivot
    */
   const canvasRef = useRef();
+
+    // Adicione esta linha logo abaixo de const canvasRef = useRef();
+  const volumeUiRef = useRef();
+
 
   // ── Handlers de Toolbar ────────────────────────────────────────────────────
 
@@ -176,9 +183,10 @@ export default function ThreeGrid() {
    *
    * @param {THREE.Vector3[]} points - Pontos do contorno desenhado.
    * @param {{ origin: THREE.Vector3, normal: THREE.Vector3 }} planeConfig
+   * @param {string} tool - Ferramenta usada ('polyline' | 'spline' | etc.)
    */
-  const handleSketchCommit = useCallback((points, planeConfig) => {
-    setPendingSketch({ points, planeConfig });
+  const handleSketchCommit = useCallback((points, planeConfig, tool) => {
+    setPendingSketch({ points, planeConfig, tool });
   }, []);
 
   /** Alterna o painel de edição volumétrica. */
@@ -193,6 +201,10 @@ export default function ThreeGrid() {
   const [subdivDialogOpen, setSubdivDialogOpen] = useState(false);
   const [subdivInitialValues, setSubdivInitialValues] = useState(null);
 
+  // ── Estado de criação de sólidos primitivos ───────────────────────────────
+  const [solidDialogOpen, setSolidDialogOpen] = useState(false);
+  const [solidPlacementParams, setSolidPlacementParams] = useState(null);
+
   /** Abre o diálogo lendo os params atuais da(s) curva(s) selecionada(s). */
   const handleOpenSubdivDialog = () => {
     const params = canvasRef.current?.getSelectedSubdivParams?.();
@@ -205,6 +217,34 @@ export default function ThreeGrid() {
     canvasRef.current?.applySubdivisions?.(n, ratio);
     setSubdivDialogOpen(false);
   };
+
+  const handleOpenSolidDialog = () => {
+    setSolidDialogOpen(true);
+  };
+
+  const handleCreateSolid = (solidData) => {
+    setSolidPlacementParams(solidData);
+    setSolidDialogOpen(false);
+    setActiveTool("solid");
+    canvasRef.current?.setActiveTool("solid");
+    canvasRef.current?.setSolidPlacement?.(solidData);
+  };
+
+      const handleSolidPlaced = (mesh) => {
+    // 1. Abre a barra lateral de volumes
+    setVolumeOpen(true);
+
+    // 2. Executa a inserção no histórico se a função já tiver sido registrada e for válida
+    if (addPrimitiveFn && typeof addPrimitiveFn === "function") {
+      try {
+        addPrimitiveFn(mesh);
+      } catch (err) {
+        console.error("[VolumeEditor] Erro ao injetar o sólido no histórico:", err);
+      }
+    }
+  };
+
+
 
   // ── Estado da malha FEM de superfície ─────────────────────────────────────
   const [meshPanelOpen, setMeshPanelOpen]       = useState(false);
@@ -312,6 +352,7 @@ export default function ThreeGrid() {
           onToolChange={handleToolChange}
           onSelectionCountChange={setSelectedCurveCount}
           onSurfaceSelectChange={handleSurfaceSelectChange}
+          onSolidPlaced={handleSolidPlaced}
         />
 
         {/* Barra de ferramentas flutuante (canto superior esquerdo) */}
@@ -321,6 +362,7 @@ export default function ThreeGrid() {
           selectedCurveCount={selectedCurveCount}
           onGenerateSurface={handleGenerateSurface}
           onOpenSubdiv={handleOpenSubdivDialog}
+          onOpenSolid={handleOpenSolidDialog}
           volumeOpen={volumeOpen}
           onVolumeToggle={handleVolumeToggle}
           surfaceSelected={selectedSurfaceAvail}
@@ -335,6 +377,12 @@ export default function ThreeGrid() {
           onClose={() => setSubdivDialogOpen(false)}
           onApply={handleApplySubdiv}
           initialValues={subdivInitialValues}
+        />
+
+        <SolidDialog
+          open={solidDialogOpen}
+          onClose={() => setSolidDialogOpen(false)}
+          onCreate={handleCreateSolid}
         />
 
         {/* Painel de malha FEM de superfície */}
@@ -355,14 +403,16 @@ export default function ThreeGrid() {
         {/* ViewCube — orientação 3D (canto superior direito) */}
         <ViewCube canvasRef={canvasRef} />
 
-        {/* Painel de edição volumétrica (direita) — visível quando volumeOpen */}
+                {/* Painel de edição volumétrica (direita) — visível quando volumeOpen */}
         {volumeOpen && (
           <VolumeEditorUI
             canvasRef={canvasRef}
             pendingSketch={pendingSketch}
             onSketchConsumed={() => setPendingSketch(null)}
+            registerAddPrimitive={setAddPrimitiveFn} // <-- ADICIONE APENAS ESSA LINHA AQUI!
           />
         )}
+
       </div>
 
       {/* Barra de status inferior: coordenadas, snap, grid, plano */}

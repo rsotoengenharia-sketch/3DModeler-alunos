@@ -22,6 +22,7 @@ const TOOL_LABELS = {
   polyline: "Polilinha — clique pontos, Enter ou 2×clique para finalizar",
   arc:      "Arco — clique início, ponto no arco, fim",
   spline:   "Spline — clique pontos, Enter ou 2×clique para finalizar",
+  solid:    "Solid — clique para posicionar o sólido no plano",
 };
 
 /**
