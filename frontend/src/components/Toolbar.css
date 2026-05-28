@@ -1,0 +1,307 @@
+/* ================================================================
+   Toolbar.css — Estilos modernos para barra lateral e barra superior
+   Inspirado em Blender / Tinkercad / AutoCAD
+   ================================================================ */
+
+/* ── Barra Lateral Esquerda ──────────────────────────────────── */
+
+.tb-sidebar {
+  position: absolute;
+  top: 44px;
+  left: 0;
+  width: 174px;
+  height: calc(100% - 44px);
+  background: #141414;
+  border-right: 1px solid #232323;
+  display: flex;
+  flex-direction: column;
+  z-index: 10;
+  overflow-y: auto;
+  overflow-x: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  user-select: none;
+}
+
+.tb-sidebar::-webkit-scrollbar { width: 3px; }
+.tb-sidebar::-webkit-scrollbar-track { background: transparent; }
+.tb-sidebar::-webkit-scrollbar-thumb { background: #2e2e2e; border-radius: 2px; }
+
+/* ── Grupo (Accordion) ──────────────────────────────────────── */
+
+.tb-group {
+  border-bottom: 1px solid #1e1e1e;
+  flex-shrink: 0;
+}
+
+.tb-group-header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
+  height: 32px;
+  cursor: pointer;
+  color: #4a4a4a;
+  font-size: 0.6rem;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  transition: background 0.15s, color 0.15s;
+  flex-shrink: 0;
+}
+
+.tb-group-header:hover {
+  background: rgba(255, 255, 255, 0.03);
+  color: #777;
+}
+
+.tb-group-header.open { color: #4a7abf; }
+
+.tb-group-icon {
+  font-size: 0.9rem;
+  width: 16px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.tb-group-label {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.tb-group-chevron {
+  font-size: 0.45rem;
+  opacity: 0.4;
+  transition: transform 0.18s;
+}
+
+.tb-group-header.open .tb-group-chevron {
+  transform: rotate(180deg);
+}
+
+/* ── Itens do grupo ─────────────────────────────────────────── */
+
+.tb-items {
+  padding: 3px 6px 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: #0f0f0f;
+}
+
+/* ── Botão de ferramenta ────────────────────────────────────── */
+
+.tb-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #666;
+  cursor: pointer;
+  font-size: 0.7rem;
+  font-family: inherit;
+  transition: background 0.12s, border-color 0.12s, color 0.12s, box-shadow 0.12s;
+  width: 100%;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.tb-btn:hover {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: #2e2e2e;
+  color: #bbb;
+}
+
+/* Ativo: azul — ferramentas de desenho 2D */
+.tb-btn.active {
+  background: rgba(74, 122, 191, 0.14);
+  border-color: #4a7abf;
+  color: #6aafff;
+  box-shadow: 0 0 0 1px rgba(74, 122, 191, 0.18) inset;
+}
+
+/* Ativo: roxo — superfície / primitivos */
+.tb-btn.active-purple {
+  background: rgba(139, 92, 246, 0.14);
+  border-color: #7c3aed;
+  color: #c4b5fd;
+  box-shadow: 0 0 0 1px rgba(139, 92, 246, 0.18) inset;
+}
+
+/* Ativo: verde — editor 3D aberto */
+.tb-btn.active-green {
+  background: rgba(34, 197, 94, 0.12);
+  border-color: #22c55e;
+  color: #4ade80;
+  box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.18) inset;
+}
+
+.tb-btn:disabled {
+  opacity: 0.28;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.tb-btn-icon {
+  font-size: 0.95rem;
+  width: 16px;
+  text-align: center;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.tb-btn-text {
+  font-size: 0.68rem;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Separador fino ─────────────────────────────────────────── */
+
+.tb-sep {
+  height: 1px;
+  background: #1e1e1e;
+  margin: 2px 0;
+}
+
+/* ================================================================
+   TopBar — Barra Superior Horizontal
+   ================================================================ */
+
+.topbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 44px;
+  background: #0e0e0e;
+  border-bottom: 1px solid #202020;
+  display: flex;
+  align-items: center;
+  z-index: 20;
+  padding: 0 8px;
+  gap: 2px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  user-select: none;
+}
+
+/* Logo / nome do app */
+.topbar-logo {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px 0 4px;
+  border-right: 1px solid #202020;
+  height: 100%;
+  color: #5a9af5;
+  font-family: monospace;
+  font-size: 0.78rem;
+  font-weight: bold;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.topbar-logo-icon { font-size: 1rem; }
+
+/* Separador vertical */
+.topbar-sep {
+  width: 1px;
+  height: 20px;
+  background: #222;
+  margin: 0 5px;
+  flex-shrink: 0;
+}
+
+/* Espaçador flexível */
+.topbar-spacer { flex: 1; }
+
+/* Grupo de botões na topbar */
+.topbar-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Label de seção na topbar */
+.topbar-section-label {
+  font-size: 0.56rem;
+  color: #383838;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-family: monospace;
+  padding: 0 5px;
+  white-space: nowrap;
+}
+
+/* Botão da topbar */
+.topbar-btn {
+  height: 28px;
+  min-width: 28px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid #242424;
+  background: transparent;
+  color: #555;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-family: inherit;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+  white-space: nowrap;
+}
+
+.topbar-btn:hover {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: #363636;
+  color: #aaa;
+}
+
+.topbar-btn.active {
+  background: rgba(74, 122, 191, 0.16);
+  border-color: #4a7abf;
+  color: #6aafff;
+}
+
+.topbar-btn.active-green {
+  background: rgba(34, 197, 94, 0.12);
+  border-color: #22c55e;
+  color: #4ade80;
+}
+
+.topbar-btn:disabled {
+  opacity: 0.25;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.topbar-btn-icon { font-size: 0.85rem; }
+
+.topbar-btn-text {
+  font-size: 0.66rem;
+  letter-spacing: 0.02em;
+}
+
+/* ================================================================
+   ModeIndicator — ajustado para a nova topbar + sidebar
+   ================================================================ */
+
+.mode-indicator-modern {
+  position: absolute;
+  top: 54px;       /* 44px topbar + 10px margem */
+  left: 184px;     /* 174px sidebar + 10px margem */
+  padding: 3px 10px;
+  background: rgba(0, 0, 0, 0.52);
+  color: #ddd;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 0.78rem;
+  pointer-events: none;
+  user-select: none;
+  border-radius: 4px;
+  backdrop-filter: blur(3px);
+}

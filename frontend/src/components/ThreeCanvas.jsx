@@ -120,6 +120,7 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
   const onSolidPlacedRef = useRef(null);
   const onSolidClickRef = useRef(null);
   const currentSolidShapeRef = useRef(null);
+  const shapePlacementRef    = useRef(null); // { type, diameter } | { type, a, b }
   // Mantém callbacks sempre atualizados sem re-executar o useEffect pesado
   useEffect(() => { onSketchCommitRef.current = onSketchCommit; }, [onSketchCommit]);
   useEffect(() => { onToolChangeRef.current = onToolChange; }, [onToolChange]);
@@ -167,6 +168,9 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
       if (tool !== "solid") {
         solidPlacementRef.current = null;
       }
+      if (tool !== "circle" && tool !== "rect") {
+        shapePlacementRef.current = null;
+      }
       const isDrawing = tool !== "select";
       const tc = transformControlsRef.current;
       if (tc) {
@@ -177,6 +181,9 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
     },
     setSolidPlacement(params) {
       solidPlacementRef.current = params;
+    },
+    setShapePlacement(params) {
+      shapePlacementRef.current = params;
     },
     setSolidClickCallback(callback) {
       onSolidClickRef.current = callback;
@@ -625,6 +632,43 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
     };
     cancelDrawingRef.current = cancelDrawing;
 
+    // Desenha preview de círculo ou retângulo enquanto o cursor se move
+    const updateShapePreview = (centerPt) => {
+      removePrevCurve();
+      const placement = shapePlacementRef.current;
+      if (!placement) return;
+      const xAxis = new THREE.Vector3(1, 0, 0).applyQuaternion(pivot.quaternion);
+      const zAxis = new THREE.Vector3(0, 0, 1).applyQuaternion(pivot.quaternion);
+      const pts = [];
+      if (placement.type === "circle") {
+        const r = Math.max(0.01, placement.diameter / 2);
+        const N = 48;
+        for (let i = 0; i <= N; i++) {
+          const ang = (i / N) * Math.PI * 2;
+          pts.push(
+            centerPt.clone()
+              .addScaledVector(xAxis, r * Math.cos(ang))
+              .addScaledVector(zAxis, r * Math.sin(ang)),
+          );
+        }
+      } else if (placement.type === "rect") {
+        const hA = placement.a / 2;
+        const hB = placement.b / 2;
+        [ [-hA, -hB], [hA, -hB], [hA, hB], [-hA, hB], [-hA, -hB] ].forEach(([cx, cz]) => {
+          pts.push(
+            centerPt.clone()
+              .addScaledVector(xAxis, cx)
+              .addScaledVector(zAxis, cz),
+          );
+        });
+      }
+      if (pts.length >= 2) {
+        const geo = new THREE.BufferGeometry().setFromPoints(pts);
+        previewCurve = new THREE.Line(geo, previewMat);
+        scene.add(previewCurve);
+      }
+    };
+
     const commitDrawing = () => {
       const tool = activeToolRef.current;
       if (drawPts.length >= 2) {
@@ -760,8 +804,12 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
             : "X: –, Y: –, Z: –",
         );
         const tool = activeToolRef.current;
-        if (tool !== "select" && drawPts.length > 0 && p) {
-          updatePreview(p);
+        if (tool !== "select" && p) {
+          if ((tool === "circle" || tool === "rect") && shapePlacementRef.current) {
+            updateShapePreview(p);
+          } else if (drawPts.length > 0) {
+            updatePreview(p);
+          }
         }
 
         if (tool === "select") {
@@ -1011,6 +1059,69 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
         } else {
           console.warn("[Solid] worldPoint ou placement inválidos", { worldPoint, placement });
         }
+        return;
+      }
+
+      // ── Ferramentas de forma paramétrica: Círculo e Retângulo ──────────────
+      if (tool === "circle" || tool === "rect") {
+        const worldPoint = getPlanePoint(e.clientX, e.clientY);
+        const placement  = shapePlacementRef.current;
+        if (!worldPoint || !placement) return;
+
+        const xAxis = new THREE.Vector3(1, 0, 0).applyQuaternion(pivot.quaternion);
+        const zAxis = new THREE.Vector3(0, 0, 1).applyQuaternion(pivot.quaternion);
+        const pts = [];
+
+        if (placement.type === "circle") {
+          const r = Math.max(0.01, placement.diameter / 2);
+          const N = 64;
+          for (let i = 0; i <= N; i++) {
+            const ang = (i / N) * Math.PI * 2;
+            pts.push(
+              worldPoint.clone()
+                .addScaledVector(xAxis, r * Math.cos(ang))
+                .addScaledVector(zAxis, r * Math.sin(ang)),
+            );
+          }
+        } else {
+          const hA = placement.a / 2;
+          const hB = placement.b / 2;
+          [ [-hA, -hB], [hA, -hB], [hA, hB], [-hA, hB], [-hA, -hB] ].forEach(([cx, cz]) => {
+            pts.push(
+              worldPoint.clone()
+                .addScaledVector(xAxis, cx)
+                .addScaledVector(zAxis, cz),
+            );
+          });
+        }
+
+        if (pts.length >= 2) {
+          const geo  = new THREE.BufferGeometry().setFromPoints(pts);
+          const mat  = new THREE.LineBasicMaterial({ color: COLOR_NORMAL });
+          const line = new THREE.Line(geo, mat);
+          // Armazena tool="polyline" para compatibilidade com buildNURBS e exportação
+          line.userData = {
+            pts,
+            tool: "polyline",
+            shapeType:   placement.type,
+            shapeParams: { ...placement },
+          };
+          scene.add(line);
+          committedLines.push(line);
+          removePrevCurve();
+          const normal = new THREE.Vector3(0, 1, 0)
+            .applyQuaternion(pivot.quaternion)
+            .normalize();
+          onSketchCommitRef.current?.(
+            pts,
+            { origin: pivot.position.clone(), normal },
+            "polyline",
+          );
+        }
+
+        shapePlacementRef.current = null;
+        activeToolRef.current = "select";
+        onToolChangeRef.current?.("select");
         return;
       }
 

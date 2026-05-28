@@ -27,11 +27,13 @@ import ThreeCanvas from "./components/ThreeCanvas";
 import ModeIndicator from "./components/ModeIndicator";
 import CoordsDisplay from "./components/CoordsDisplay";
 import Toolbar from "./components/Toolbar";
+import TopBar from "./components/TopBar";
 import VolumeEditorUI from "./components/VolumeEditorUI";
 import ViewCube from "./components/ViewCube";
 import CurveSubdivDialog from "./components/CurveSubdivDialog";
 import SurfaceMeshPanel from "./components/SurfaceMeshPanel";
 import SolidDialog from "./components/SolidDialog";
+import ShapeDialog from "./components/ShapeDialog";
 
 /**
  * ThreeGrid — componente principal da aplicação.
@@ -101,6 +103,21 @@ export default function ThreeGrid(props) {
    * qualquer desenho em andamento e desabilitar TransformControls.
    */
   const handleToolChange = (tool) => {
+    // Círculo e retângulo abrem um diálogo de parâmetros antes de ativar a ferramenta
+    if (tool === "circle" || tool === "rect") {
+      setShapeDialogType(tool);
+      setShapeDialogOpen(true);
+      return;
+    }
+    setActiveTool(tool);
+    canvasRef.current?.setActiveTool(tool);
+  };
+
+  /** Confirma parâmetros da forma 2D, registra no canvas e ativa a ferramenta. */
+  const handleCreateShape = (params) => {
+    setShapeDialogOpen(false);
+    const tool = params.type; // "circle" | "rect"
+    canvasRef.current?.setShapePlacement(params);
     setActiveTool(tool);
     canvasRef.current?.setActiveTool(tool);
   };
@@ -207,6 +224,10 @@ export default function ThreeGrid(props) {
   // ── Estado de criação de sólidos primitivos ───────────────────────────────
   const [solidDialogOpen, setSolidDialogOpen] = useState(false);
   const [solidPlacementParams, setSolidPlacementParams] = useState(null);
+
+  // ── Estado do diálogo de formas 2D paramétricas ───────────────────────────
+  const [shapeDialogOpen, setShapeDialogOpen] = useState(false);
+  const [shapeDialogType, setShapeDialogType] = useState("circle");
 
   /** Abre o diálogo lendo os params atuais da(s) curva(s) selecionada(s). */
   const handleOpenSubdivDialog = () => {
@@ -360,10 +381,19 @@ export default function ThreeGrid(props) {
           onSelectionCountChange={setSelectedCurveCount}
           onSurfaceSelectChange={handleSurfaceSelectChange}
           onSolidPlaced={handleSolidPlaced}
-          
         />
 
-        {/* Barra de ferramentas flutuante (canto superior esquerdo) */}
+        {/* Barra superior horizontal (ações globais e modos de visualização) */}
+        <TopBar
+          onExport={handleExport}
+          onImport={handleImport}
+          gridVisible={gridVisible}
+          onGridToggle={handleGridToggle}
+          workPlaneControls={workPlaneControls}
+          onWorkPlaneControlsToggle={handleWorkPlaneControlsToggle}
+        />
+
+        {/* Barra lateral esquerda com ferramentas organizadas em grupos */}
         <Toolbar
           activeTool={activeTool}
           onToolChange={handleToolChange}
@@ -391,6 +421,19 @@ export default function ThreeGrid(props) {
           open={solidDialogOpen}
           onClose={() => setSolidDialogOpen(false)}
           onCreate={handleCreateSolid}
+        />
+
+        {/* Diálogo de formas 2D paramétricas: círculo e retângulo */}
+        <ShapeDialog
+          open={shapeDialogOpen}
+          shapeType={shapeDialogType}
+          onClose={() => {
+            setShapeDialogOpen(false);
+            // Garante que a ferramenta volta para select se o diálogo for cancelado
+            setActiveTool("select");
+            canvasRef.current?.setActiveTool("select");
+          }}
+          onCreate={handleCreateShape}
         />
 
         {/* Painel de malha FEM de superfície */}

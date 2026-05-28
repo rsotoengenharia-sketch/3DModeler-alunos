@@ -1,43 +1,82 @@
 /**
  * src/components/Toolbar.jsx
  *
- * Barra de ferramentas vertical flutuante posicionada no canto superior esquerdo
- * da viewport 3D.
+ * Barra lateral esquerda de ferramentas do modelador 3D.
+ * Organizada em grupos colapsáveis (accordion) com ícones e labels.
  *
- * Ferramentas de desenho disponíveis:
- *   ↖  select   — modo de seleção (sem desenho; habilita TransformControls)
- *   L   line     — linha reta (2 cliques)
- *   PL  polyline — polilinha aberta (N cliques + Enter ou duplo-clique)
- *   A   arc      — arco por 3 pontos: início, ponto no arco, fim
- *   SP  spline   — spline interpolante (N cliques + Enter ou duplo-clique)
- *
- * Além das ferramentas, exibe botões para gerar superfície NURBS e abrir o editor 3D.
+ * Grupos:
+ *   ✏  Desenhar 2D  — Selecionar, Linha, Polilinha, Arco, Spline
+ *   ⬛  Sólidos      — Abrir diálogo de primitivos (cubo/cilindro/esfera)
+ *   ⬡  NURBS        — Gerar Superfície, Subdivisão de curva, Malha FEM
+ *   ◈  Editor 3D    — Toggle do painel de volume OCCT
  *
  * Props:
- *   activeTool   {string}   — ID da ferramenta ativa (ex: "select", "line")
- *   onToolChange {function} — chamado com o ID da nova ferramenta ao clicar
- *   selectedCurveCount {number} — quantidade de curvas atualmente selecionadas
- *   onGenerateSurface {function} — gera superfície a partir das curvas selecionadas
- *   volumeOpen   {boolean}  — true se o painel de volume estiver visível
- *   onVolumeToggle {function} — chamado ao clicar no botão "3D"
+ *   activeTool          {string}   — ID da ferramenta ativa
+ *   onToolChange        {function} — callback ao selecionar ferramenta
+ *   selectedCurveCount  {number}   — curvas selecionadas no canvas
+ *   onGenerateSurface   {function} — gera superfície NURBS
+ *   onOpenSubdiv        {function} — abre diálogo de subdivisão FEM
+ *   onOpenSolid         {function} — abre diálogo de sólido primitivo
+ *   volumeOpen          {boolean}  — painel de volume visível
+ *   onVolumeToggle      {function} — toggle do painel de volume
+ *   surfaceSelected     {boolean}  — superfície selecionada no canvas
+ *   onOpenMesh          {function} — abre painel de malha FEM
+ *   onExport            {function} — exportar JSON (usado no TopBar)
+ *   onImport            {function} — importar JSON (usado no TopBar)
  */
 
-/** Definição das ferramentas de desenho exibidas na toolbar. */
-const TOOLS = [
-  { id: "select", label: "↖", title: "Selecionar" },
-  { id: "line", label: "L", title: "Linha (2 pontos)" },
+import { useState } from "react";
+import "./Toolbar.css";
+
+// ── Ferramentas de Desenho 2D ──────────────────────────────────────────────────
+
+const DRAW_TOOLS = [
+  {
+    id: "select",
+    icon: "↖",
+    label: "Selecionar",
+    title: "Modo de seleção — habilita TransformControls (Esc)",
+  },
+  {
+    id: "line",
+    icon: "╱",
+    label: "Linha",
+    title: "Linha reta — 2 cliques para definir os extremos",
+  },
   {
     id: "polyline",
-    label: "PL",
-    title: "Polilinha (Enter/2×clique para fechar)",
+    icon: "⌒",
+    label: "Polilinha",
+    title: "Polilinha — N cliques; Enter ou 2×clique para finalizar",
   },
-  { id: "arc", label: "A", title: "Arco (3 pontos: início, meio, fim)" },
-  { id: "spline", label: "SP", title: "Spline (Enter/2×clique para fechar)" },
+  {
+    id: "arc",
+    icon: "⌢",
+    label: "Arco",
+    title: "Arco — 3 pontos: início, ponto no arco, fim",
+  },
+  {
+    id: "spline",
+    icon: "∿",
+    label: "Spline",
+    title: "Spline interpolante — N cliques; Enter ou 2×clique para finalizar",
+  },
+  {
+    id: "circle",
+    icon: "⊙",
+    label: "Círculo",
+    title: "Círculo — define o diâmetro e clique para posicionar o centro",
+  },
+  {
+    id: "rect",
+    icon: "▭",
+    label: "Retângulo",
+    title: "Retângulo — define as dimensões (a × b) e clique para posicionar o centro",
+  },
 ];
 
-/**
- * Toolbar — barra de ferramentas de desenho e acesso ao editor de volume.
- */
+// ── Componente principal ───────────────────────────────────────────────────────
+
 export default function Toolbar({
   activeTool,
   onToolChange,
@@ -49,217 +88,174 @@ export default function Toolbar({
   onVolumeToggle,
   surfaceSelected,
   onOpenMesh,
-  onExport,
-  onImport,
+  // onExport e onImport ficam no TopBar — mantidos como props por compatibilidade
+  onExport,   // eslint-disable-line no-unused-vars
+  onImport,   // eslint-disable-line no-unused-vars
 }) {
+  // Estado dos grupos colapsáveis; "draw2d" e "editor3d" abertos por padrão
+  const [open, setOpen] = useState({
+    draw2d:   true,
+    solids:   true,
+    surface:  false,
+    editor3d: true,
+  });
+
+  const toggle = (id) => setOpen((prev) => ({ ...prev, [id]: !prev[id] }));
+
   const surfaceEnabled = selectedCurveCount >= 2;
-  const subdivEnabled = selectedCurveCount >= 1;
-  const meshEnabled = !!surfaceSelected;
+  const subdivEnabled  = selectedCurveCount >= 1;
+  const meshEnabled    = !!surfaceSelected;
 
   return (
-    <div
-      style={{
-        position: "absolute",
-        top: 50,
-        left: 10,
-        display: "flex",
-        flexDirection: "column",
-        gap: 4,
-        zIndex: 10,
-      }}
-    >
-      {/* Botões das ferramentas de desenho */}
-      {TOOLS.map(({ id, label, title }) => {
-        const active = activeTool === id;
-        return (
-          <button
-            key={id}
-            title={title}
-            onClick={() => onToolChange(id)}
-            style={{
-              width: 44,
-              height: 44,
-              background: active ? "#1a3a5c" : "#222",
-              color: active ? "#6af" : "#aaa",
-              border: `1px solid ${active ? "#4a7abf" : "#444"}`,
-              borderRadius: 4,
-              cursor: "pointer",
-              fontFamily: "monospace",
-              fontSize: "0.85rem",
-              fontWeight: "bold",
-              userSelect: "none",
-            }}
-          >
-            {label}
-          </button>
-        );
-      })}
+    <aside className="tb-sidebar" aria-label="Ferramentas de modelagem">
 
-      {/* Separador visual */}
-      <div style={{ height: 1, background: "#444", margin: "4px 0" }} />
+      {/* ── Grupo: Desenhar 2D ───────────────────────────────── */}
+      <div className="tb-group">
+        <div
+          className={`tb-group-header${open.draw2d ? " open" : ""}`}
+          onClick={() => toggle("draw2d")}
+          title="Ferramentas de desenho 2D no plano de trabalho"
+        >
+          <span className="tb-group-icon">✏</span>
+          <span className="tb-group-label">Desenhar 2D</span>
+          <span className="tb-group-chevron">▼</span>
+        </div>
 
-      <button
-        title="Solid: adicionar sólido primitivo (cubo, cilindro ou esfera) e posicionar com clique"
-        onClick={onOpenSolid}
-        style={{
-          width: 60,
-          height: 44,
-          background: "#222",
-          color: "#a6f",
-          border: "1px solid #7c3aed",
-          borderRadius: 4,
-          cursor: "pointer",
-          fontFamily: "monospace",
-          fontSize: "0.68rem",
-          fontWeight: "bold",
-          userSelect: "none",
-        }}
-      >
-        Solid
-      </button>
+        {open.draw2d && (
+          <div className="tb-items">
+            {DRAW_TOOLS.map(({ id, icon, label, title }) => (
+              <button
+                key={id}
+                className={`tb-btn${activeTool === id ? " active" : ""}`}
+                title={title}
+                onClick={() => onToolChange(id)}
+              >
+                <span className="tb-btn-icon">{icon}</span>
+                <span className="tb-btn-text">{label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
 
-      <button
-        title={
-          surfaceEnabled
-            ? `Gerar superfície NURBS com ${selectedCurveCount} curvas selecionadas`
-            : "Selecione ao menos 2 curvas para gerar a superfície"
-        }
-        onClick={onGenerateSurface}
-        disabled={!surfaceEnabled}
-        style={{
-          width: 44,
-          height: 44,
-          background: surfaceEnabled ? "#2b2338" : "#222",
-          color: surfaceEnabled ? "#d8b4fe" : "#666",
-          border: `1px solid ${surfaceEnabled ? "#8b5cf6" : "#444"}`,
-          borderRadius: 4,
-          cursor: surfaceEnabled ? "pointer" : "not-allowed",
-          fontFamily: "monospace",
-          fontSize: "0.72rem",
-          fontWeight: "bold",
-          userSelect: "none",
-        }}
-      >
-        SF
-      </button>
+      {/* ── Grupo: Sólidos Primitivos ────────────────────────── */}
+      <div className="tb-group">
+        <div
+          className={`tb-group-header${open.solids ? " open" : ""}`}
+          onClick={() => toggle("solids")}
+          title="Inserir sólidos geométricos primitivos na cena"
+        >
+          <span className="tb-group-icon">⬛</span>
+          <span className="tb-group-label">Sólidos</span>
+          <span className="tb-group-chevron">▼</span>
+        </div>
 
-      {/* Botão de subdivisão de curva */}
-      <button
-        title={
-          subdivEnabled
-            ? "Subdivisão de curva (FEM)"
-            : "Selecione ao menos 1 curva para configurar subdivisão"
-        }
-        onClick={onOpenSubdiv}
-        disabled={!subdivEnabled}
-        style={{
-          width: 44,
-          height: 44,
-          background: subdivEnabled ? "#1a2e1a" : "#222",
-          color: subdivEnabled ? "#00ffaa" : "#666",
-          border: `1px solid ${subdivEnabled ? "#00aa66" : "#444"}`,
-          borderRadius: 4,
-          cursor: subdivEnabled ? "pointer" : "not-allowed",
-          fontFamily: "monospace",
-          fontSize: "0.65rem",
-          fontWeight: "bold",
-          userSelect: "none",
-        }}
-      >
-        SBD
-      </button>
+        {open.solids && (
+          <div className="tb-items">
+            {/* Abre o SolidDialog para escolher cubo / cilindro / esfera */}
+            <button
+              className={`tb-btn${activeTool === "solid" ? " active-purple" : ""}`}
+              title="Adicionar sólido primitivo (cubo, cilindro ou esfera) — clique para posicionar na cena"
+              onClick={onOpenSolid}
+            >
+              <span className="tb-btn-icon">▣</span>
+              <span className="tb-btn-text">Add Sólido</span>
+            </button>
+          </div>
+        )}
+      </div>
 
-      {/* Botão de malha FEM de superfície */}
-      <button
-        title={
-          meshEnabled
-            ? "Gerar malha de elementos finitos na superfície selecionada"
-            : "Selecione uma superfície para gerar malha FEM"
-        }
-        onClick={onOpenMesh}
-        disabled={!meshEnabled}
-        style={{
-          width: 44,
-          height: 44,
-          background: meshEnabled ? "#1a2436" : "#222",
-          color: meshEnabled ? "#38bdf8" : "#666",
-          border: `1px solid ${meshEnabled ? "#0ea5e9" : "#444"}`,
-          borderRadius: 4,
-          cursor: meshEnabled ? "pointer" : "not-allowed",
-          fontFamily: "monospace",
-          fontSize: "0.72rem",
-          fontWeight: "bold",
-          userSelect: "none",
-        }}
-      >
-        MSH
-      </button>
+      {/* ── Grupo: Superfície NURBS ──────────────────────────── */}
+      <div className="tb-group">
+        <div
+          className={`tb-group-header${open.surface ? " open" : ""}`}
+          onClick={() => toggle("surface")}
+          title="Gerar superfície NURBS e malha FEM a partir de curvas"
+        >
+          <span className="tb-group-icon">⬡</span>
+          <span className="tb-group-label">Superfície NURBS</span>
+          <span className="tb-group-chevron">▼</span>
+        </div>
 
-      {/* Botão de toggle do Editor de Volume 3D (OCCT) */}
-      <button
-        title="Editor de Volume 3D (OCCT)"
-        onClick={onVolumeToggle}
-        style={{
-          width: 44,
-          height: 44,
-          background: volumeOpen ? "#1a3a1a" : "#222",
-          color: volumeOpen ? "#4f4" : "#aaa",
-          border: `1px solid ${volumeOpen ? "#3a7a3a" : "#444"}`,
-          borderRadius: 4,
-          cursor: "pointer",
-          fontFamily: "monospace",
-          fontSize: "0.75rem",
-          fontWeight: "bold",
-          userSelect: "none",
-        }}
-      >
-        3D
-      </button>
+        {open.surface && (
+          <div className="tb-items">
+            {/* SF — Gerar Superfície (≥ 2 curvas selecionadas) */}
+            <button
+              className="tb-btn"
+              title={
+                surfaceEnabled
+                  ? `Gerar superfície NURBS com ${selectedCurveCount} curvas selecionadas`
+                  : "Selecione ao menos 2 curvas para gerar a superfície"
+              }
+              onClick={onGenerateSurface}
+              disabled={!surfaceEnabled}
+            >
+              <span className="tb-btn-icon">⬡</span>
+              <span className="tb-btn-text">Gerar Superfície</span>
+            </button>
 
-      {/* Separador visual */}
-      <div style={{ height: 1, background: "#444", margin: "4px 0" }} />
+            {/* SBD — Subdivisão de curva (FEM) */}
+            <button
+              className="tb-btn"
+              title={
+                subdivEnabled
+                  ? "Configurar subdivisão de curva para análise FEM"
+                  : "Selecione ao menos 1 curva para configurar subdivisão"
+              }
+              onClick={onOpenSubdiv}
+              disabled={!subdivEnabled}
+            >
+              <span className="tb-btn-icon">⊞</span>
+              <span className="tb-btn-text">Subdivisão</span>
+            </button>
 
-      {/* Exportar modelo para JSON */}
-      <button
-        title="Exportar modelo (curvas, superfícies, malhas) para arquivo JSON"
-        onClick={onExport}
-        style={{
-          width: 44,
-          height: 44,
-          background: "#1a2a1a",
-          color: "#86efac",
-          border: "1px solid #22c55e",
-          borderRadius: 4,
-          cursor: "pointer",
-          fontFamily: "monospace",
-          fontSize: "0.65rem",
-          fontWeight: "bold",
-          userSelect: "none",
-        }}
-      >
-        EXP
-      </button>
+            {/* MSH — Malha FEM de superfície */}
+            <button
+              className="tb-btn"
+              title={
+                meshEnabled
+                  ? "Gerar malha de elementos finitos na superfície selecionada"
+                  : "Selecione uma superfície para gerar malha FEM"
+              }
+              onClick={onOpenMesh}
+              disabled={!meshEnabled}
+            >
+              <span className="tb-btn-icon">⊟</span>
+              <span className="tb-btn-text">Malha FEM</span>
+            </button>
+          </div>
+        )}
+      </div>
 
-      {/* Importar modelo de JSON */}
-      <button
-        title="Importar modelo (curvas, superfícies, malhas) de arquivo JSON"
-        onClick={onImport}
-        style={{
-          width: 44,
-          height: 44,
-          background: "#1a1a2a",
-          color: "#93c5fd",
-          border: "1px solid #3b82f6",
-          borderRadius: 4,
-          cursor: "pointer",
-          fontFamily: "monospace",
-          fontSize: "0.65rem",
-          fontWeight: "bold",
-          userSelect: "none",
-        }}
-      >
-        IMP
-      </button>
-    </div>
+      {/* ── Grupo: Editor 3D (OCCT) ──────────────────────────── */}
+      <div className="tb-group">
+        <div
+          className={`tb-group-header${open.editor3d ? " open" : ""}`}
+          onClick={() => toggle("editor3d")}
+          title="Painel de edição volumétrica com kernel OpenCascade"
+        >
+          <span className="tb-group-icon">◈</span>
+          <span className="tb-group-label">Editor 3D</span>
+          <span className="tb-group-chevron">▼</span>
+        </div>
+
+        {open.editor3d && (
+          <div className="tb-items">
+            {/* 3D — Toggle do VolumeEditorUI */}
+            <button
+              className={`tb-btn${volumeOpen ? " active-green" : ""}`}
+              title="Abrir / fechar painel de edição volumétrica (extrusão, revolução, booleanas)"
+              onClick={onVolumeToggle}
+            >
+              <span className="tb-btn-icon">◈</span>
+              <span className="tb-btn-text">
+                {volumeOpen ? "Fechar Editor" : "Abrir Editor"}
+              </span>
+            </button>
+          </div>
+        )}
+      </div>
+
+    </aside>
   );
 }
