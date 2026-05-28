@@ -38,10 +38,13 @@ import SolidDialog from "./components/SolidDialog";
  *
  * Não recebe props — é a raiz da árvore de componentes (renderizado em App.jsx).
  */
-export default function ThreeGrid() {
-  // ── Estado da ferramenta de desenho ────────────────────────────────────────
+export default function ThreeGrid(props) {
+    /** Lista de operações do histórico para exibição: [{id, type, label}] */
+  const [history,    setHistory]    = useState([]);
+  // — Estado da ferramenta de desenho ——————
   /** ID da ferramenta ativa: "select" | "line" | "polyline" | "arc" | "spline" */
   const [activeTool, setActiveTool] = useState("select");
+
 
   // ── Estado do display de coordenadas (barra inferior) ──────────────────────
   /** String formatada com as coords 3D do cursor ("X: 1.23, Y: 0.00, Z: 4.56") */
@@ -230,22 +233,26 @@ export default function ThreeGrid() {
     canvasRef.current?.setSolidPlacement?.(solidData);
   };
 
-      const handleSolidPlaced = (mesh) => {
-    // 1. Abre a barra lateral de volumes
-    setVolumeOpen(true);
+  const handleSolidPlaced = (mesh) => {
+  if (!mesh) return;
+  setVolumeOpen(true);
 
-    // 2. Executa a inserção no histórico se a função já tiver sido registrada e for válida
-    if (addPrimitiveFn && typeof addPrimitiveFn === "function") {
-      try {
-        addPrimitiveFn(mesh);
-      } catch (err) {
-        console.error("[VolumeEditor] Erro ao injetar o sólido no histórico:", err);
-      }
-    }
-  };
+  // Garanta que as propriedades que o useEffect procura estejam anexadas na malha (mesh)
+  if (!mesh.userData) mesh.userData = {};
+  
+  // Se o tipo for cylinder ou sphere, certifique-se de injetar no solidType
+  mesh.userData.solidType = mesh.userData?.solidType || "cube"; 
+  
+  // Mapeia o occShape para a propriedade .solid que o useEffect vai ler
+  mesh.solid = mesh.userData?.occShape || mesh.solid;
 
-
-
+  // Executa a função oficial passando a malha pura
+  if (typeof setAddPrimitiveFn === "function") {
+    setAddPrimitiveFn(mesh);
+  } else if (props.registerAddPrimitive) {
+    props.registerAddPrimitive(mesh);
+  }
+};
   // ── Estado da malha FEM de superfície ─────────────────────────────────────
   const [meshPanelOpen, setMeshPanelOpen]       = useState(false);
   const [selectedSurfaceAvail, setSelectedSurfaceAvail] = useState(false);
@@ -353,6 +360,7 @@ export default function ThreeGrid() {
           onSelectionCountChange={setSelectedCurveCount}
           onSurfaceSelectChange={handleSurfaceSelectChange}
           onSolidPlaced={handleSolidPlaced}
+          
         />
 
         {/* Barra de ferramentas flutuante (canto superior esquerdo) */}
@@ -409,7 +417,10 @@ export default function ThreeGrid() {
             canvasRef={canvasRef}
             pendingSketch={pendingSketch}
             onSketchConsumed={() => setPendingSketch(null)}
-            registerAddPrimitive={setAddPrimitiveFn} // <-- ADICIONE APENAS ESSA LINHA AQUI!
+            pendingPrimitive={addPrimitiveFn}
+            onPrimitiveConsumed={() => setAddPrimitiveFn(null)}
+            history={history}
+            setHistory={setHistory}
           />
         )}
 

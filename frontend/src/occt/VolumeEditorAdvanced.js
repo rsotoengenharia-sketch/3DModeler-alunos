@@ -452,6 +452,134 @@ export class VolumeEditorAdvanced extends VolumeEditor {
     };
   }
 
+  // ── Primitivos ────────────────────────────────────────────────────────────
+
+  /**
+   * Registra um sólido primitivo (cubo, cilindro, esfera, etc.) no histórico
+   * do editor, tornando-o disponível para operações booleanas via getShape().
+   *
+   * @param {string} type       Tipo: "cube" | "cylinder" | "sphere" | "cone"
+   * @param {object} params     Parâmetros do primitivo (size, radius, height…)
+   * @param {object} occShape   TopoDS_Shape já construído pelo ThreeCanvas
+   * @param {THREE.BufferGeometry} geometry  Geometria Three.js do mesh
+   * @returns {{ id, solid, geometry } | null}
+   */
+  addPrimitive(type, params, occShape, geometry, position, quaternion) {
+    const oc   = this._oc;
+    const pos  = position   ?? new THREE.Vector3(0, 0, 0);
+    const quat = quaternion ?? new THREE.Quaternion();
+
+    if (!occShape) {
+      // Eixos locais no espaço-mundo a partir da orientação do plano de trabalho
+      const normalDir = new THREE.Vector3(0, 1, 0).applyQuaternion(quat); // direção de extrusão / eixo de revolução
+      const rightDir  = new THREE.Vector3(1, 0, 0).applyQuaternion(quat); // "direita" no plano
+      const fwdDir    = new THREE.Vector3(0, 0, 1).applyQuaternion(quat); // "frente" no plano
+
+      try {
+        if (type === "cube") {
+          const s = Math.max(0.01, params?.size ?? 1);
+          const h = s / 2;
+          // Face base centralizada em pos, deslocada −h na normal para centrar o cubo
+          const base = pos.clone().addScaledVector(normalDir, -h);
+          const pts = [
+            base.clone().addScaledVector(rightDir, -h).addScaledVector(fwdDir, -h),
+            base.clone().addScaledVector(rightDir,  h).addScaledVector(fwdDir, -h),
+            base.clone().addScaledVector(rightDir,  h).addScaledVector(fwdDir,  h),
+            base.clone().addScaledVector(rightDir, -h).addScaledVector(fwdDir,  h),
+          ];
+          const { pln, ax3 } = buildGpPln(oc, base, normalDir);
+          const wire = pointsToOCCTWire(oc, pts, pln);
+          if (wire) {
+            const face = wireToFace(oc, wire, pln);
+            cleanupOCCT(wire, pln, ax3);
+            if (face) {
+              const extVec = normalDir.clone().multiplyScalar(s);
+              const res = extrudeFace(oc, face, extVec);
+              cleanupOCCT(face);
+              if (res) { occShape = res.solid; geometry = res.geometry; }
+            }
+          } else {
+            cleanupOCCT(pln, ax3);
+          }
+
+        } else if (type === "cylinder") {
+          const r = Math.max(0.01, params?.radius ?? 0.5);
+          const h = Math.max(0.01, params?.height ?? 1);
+          const N = 32;
+          // Círculo base centralizado em pos, deslocado −h/2 na normal para centrar o cilindro
+          const base = pos.clone().addScaledVector(normalDir, -h / 2);
+          const pts = Array.from({ length: N }, (_, i) => {
+            const a = (2 * Math.PI * i) / N;
+            return base.clone()
+              .addScaledVector(rightDir, r * Math.cos(a))
+              .addScaledVector(fwdDir,   r * Math.sin(a));
+          });
+          const { pln, ax3 } = buildGpPln(oc, base, normalDir);
+          const wire = pointsToOCCTWire(oc, pts, pln);
+          if (wire) {
+            const face = wireToFace(oc, wire, pln);
+            cleanupOCCT(wire, pln, ax3);
+            if (face) {
+              const extVec = normalDir.clone().multiplyScalar(h);
+              const res = extrudeFace(oc, face, extVec);
+              cleanupOCCT(face);
+              if (res) { occShape = res.solid; geometry = res.geometry; }
+            }
+          } else {
+            cleanupOCCT(pln, ax3);
+          }
+
+        } else if (type === "sphere") {
+          const r = Math.max(0.01, params?.radius ?? 0.5);
+          const N = 32;
+          // Perfil semicircular centrado em pos: polo norte → equador → polo sul
+          // O arco está no plano (normalDir, rightDir); o eixo de revolução é normalDir
+          const pts = Array.from({ length: N + 1 }, (_, i) => {
+            const theta = (Math.PI * i) / N;
+            return pos.clone()
+              .addScaledVector(normalDir, r * Math.cos(theta))
+              .addScaledVector(rightDir,  r * Math.sin(theta));
+          });
+          // Plano do perfil: normal = fwdDir (perpendicular ao plano normalDir-rightDir)
+          const { pln, ax3 } = buildGpPln(oc, pos, fwdDir);
+          const wire = pointsToOCCTWire(oc, pts, pln);
+          if (wire) {
+            const face = wireToFace(oc, wire, pln);
+            cleanupOCCT(wire, pln, ax3);
+            if (face) {
+              const res = revolveFace(oc, face, {
+                origin: pos.clone(),
+                direction: normalDir.clone(),
+              }, 360);
+              cleanupOCCT(face);
+              if (res) { occShape = res.solid; geometry = res.geometry; }
+            }
+          } else {
+            cleanupOCCT(pln, ax3);
+          }
+        }
+      } catch (e) {
+        console.error("[VolumeEditor] addPrimitive: falha ao construir shape OCCT:", e);
+      }
+    }
+
+    if (!occShape) {
+      console.error("[VolumeEditor] addPrimitive: não foi possível obter shape OCCT para o primitivo.");
+      return null;
+    }
+
+    const id = this._genId();
+    this._commit({
+      id,
+      type,
+      parentId: null,
+      params: { solidType: type, ...params },
+      shape: occShape,
+      geometry,
+    });
+    return { id, solid: occShape, geometry };
+  }
+
   // ── Booleanas ─────────────────────────────────────────────────────────────
 
   /**
@@ -575,6 +703,10 @@ export class VolumeEditorAdvanced extends VolumeEditor {
       "cut",
       "common",
       "solidify",
+      "cube",
+      "cylinder",
+      "sphere",
+      "cone",
     ]);
     for (let i = this._cursor; i >= 0; i--) {
       const op = this._ops[i];

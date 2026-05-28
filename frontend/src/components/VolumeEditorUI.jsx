@@ -42,12 +42,19 @@ const OP_ICONS = {
   cut:      "∖",
   common:   "∩",
   solidify: "◈",
+  cube:     "▪",
+  cylinder: "⬤",
+  sphere:   "●",
+  cone:     "▲",
 };
 
 /** Label traduzido de cada tipo de operação (exibido no histórico e nas mensagens). */
 const OP_LABELS = {
   sketch:   "Sketch",
   extrude:  "Extrudar",
+  cube: "Cubo Primitivo",      
+  cylinder: "Cilindro Prim.", 
+  sphere: "Esfera Prim.",      
   revolve:  "Revolucionar",
   loft:     "Loft",
   fuse:     "União",
@@ -311,7 +318,13 @@ function removeMeshFromScene(scene, id, meshMap) {
  *   pendingSketch    — { points, planeConfig, tool } enviado pelo ThreeCanvas ao commitar desenho
  *   onSketchConsumed — callback chamado depois que o sketch pendente for processado
  */
-export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsumed, registerAddPrimitive }) {
+export default function VolumeEditorUI(props) {
+  // Desestrutura as propriedades originais de forma segura
+  const { canvasRef, pendingSketch, onSketchConsumed, pendingPrimitive, onPrimitiveConsumed } = props;
+
+  // Histórico e setter vindos do componente pai (ThreeGrid)
+  const history    = props.history ?? [];
+  const setHistory = props.setHistory;
 
   // ── Refs do engine OCCT ──────────────────────────────────────────────────
   /** Instância de VolumeEditorAdvanced (inicializada de forma assíncrona). */
@@ -324,8 +337,6 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
   const [ready,      setReady]      = useState(false);
   /** Mensagem exibida na barra de status inferior do painel. */
   const [status,     setStatus]     = useState("Inicializando OpenCascade...");
-  /** Lista de operações do histórico para exibição: [{id, type, label}] */
-  const [history,    setHistory]    = useState([]);
   /** ID da operação selecionada no histórico (base para extrudar, boolean, etc.). */
   const [selectedId, setSelectedId] = useState(null);
   /** Operação booleana em andamento: "fuse" | "cut" | "common" | null */
@@ -340,27 +351,7 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
   const [boolTarget, setBoolTarget] = useState(null);
 
 
-  // ── Ponte de comunicação para receber sólidos primitivos do ThreeGrid ──
-  useEffect(() => {
-    if (typeof registerAddPrimitive === "function") {
-      registerAddPrimitive((mesh) => {
-        if (!mesh) return;
-        const entryId = mesh.uuid || `solid_${Date.now()}`;
-        const solidType = mesh.userData?.solidType || "cube";
-        
-        const newEntry = {
-          id: entryId,
-          type: solidType, // Guarda se é 'cube', 'cylinder' ou 'sphere'
-          solid: mesh.solid || mesh.userData?.solid, // Sólido do Open CASCADE para rodar o boolOp
-          geometry: mesh.geometry,
-          mesh: mesh
-        };
 
-        setHistory((prev) => [...prev, newEntry]);
-        setSelectedId(entryId);
-      });
-    }
-  }, [registerAddPrimitive]);
 
 
   // ── Inicialização do OCCT (executa uma vez ao montar) ─────────────────────
@@ -429,7 +420,7 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
         } else {
           setStatus("Sketch adicionado sem preview gráfico. Use Extrudar para criar sólido.");
         }
-        setSelectedId(r.id);
+        setSelectedId(r && r.id ? String(r.id) : null);
         refreshHistory();
         if (r.geometry) {
           setStatus(`Sketch adicionado (${points.length} pts). Escolha uma operação de volume.`);
@@ -444,6 +435,47 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
 
     onSketchConsumed?.();
   }, [pendingSketch, ready, canvasRef, refreshHistory, onSketchConsumed]);
+
+  // ── Recebe sólido primitivo do ThreeGrid e registra no motor OCCT ──────────
+  useEffect(() => {
+    if (!pendingPrimitive || !ready || !edRef.current) return;
+
+    const ed = edRef.current;
+    const mesh = pendingPrimitive;
+    const occShape    = mesh.userData?.occShape || mesh.solid || mesh.userData?.solid || null;
+    const solidType   = mesh.userData?.solidType || "cube";
+    const solidParams = mesh.userData?.params || {};
+
+    // Captura posição e orientação do plano de trabalho no momento do placement.
+    // addPrimitive constrói o shape OCCT diretamente nessas coordenadas-mundo,
+    // garantindo que a geometria OCCT coincida com a posição visual do mesh.
+    const pos  = mesh.position.clone();
+    const quat = mesh.quaternion.clone();
+
+    const r = ed.addPrimitive(solidType, solidParams, occShape, mesh.geometry, pos, quat);
+    if (r) {
+      const scene = canvasRef.current?.getScene();
+      if (scene) {
+        if (r.geometry && r.geometry !== mesh.geometry) {
+          mesh.geometry.dispose();
+          mesh.geometry = r.geometry;
+          // A geometria OCCT já está no espaço-mundo: zera o transform local do mesh
+          // para evitar dupla-translação quando renderizado na cena.
+          mesh.position.set(0, 0, 0);
+          mesh.quaternion.identity();
+        }
+        meshMap.current.set(r.id, mesh);
+      }
+
+      setSelectedId(String(r.id));
+      refreshHistory();
+      setStatus(`Primitivo ${OP_LABELS[solidType] ?? solidType} adicionado (ID: ${r.id.split("_")[1]}).`);
+    } else {
+      setStatus("⚠ Falha ao registrar primitivo no editor.");
+    }
+
+    onPrimitiveConsumed?.();
+  }, [pendingPrimitive, ready, canvasRef, refreshHistory, onPrimitiveConsumed]);
 
   // ── Helper de cena ────────────────────────────────────────────────────────
 
@@ -490,7 +522,7 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
     if (!r) { setStatus("Falha na extrusão. Verifique o sketch selecionado."); return; }
     removeMeshFromScene(scene, selectedId, meshMap.current);
     addMeshToScene(scene, r.geometry, r.id, meshMap.current);
-    setSelectedId(r.id);
+    setSelectedId(r && r.id ? String(r.id) : null);
     refreshHistory();
     setStatus(`Sólido extrudado ${params.distance} u. (ID: ${r.id.split("_")[1]})`);
   };
@@ -508,7 +540,7 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
     if (!r) { setStatus("Falha na revolução."); return; }
     removeMeshFromScene(scene, selectedId, meshMap.current);
     addMeshToScene(scene, r.geometry, r.id, meshMap.current);
-    setSelectedId(r.id);
+    setSelectedId(r && r.id ? String(r.id) : null);
     refreshHistory();
     setStatus(`Sólido revolucionado ${params.angle}° em torno de ${params.axis}.`);
   };
@@ -529,7 +561,7 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
     if (!r) { setStatus("Falha no loft."); return; }
     sketchIds.forEach((id) => removeMeshFromScene(scene, id, meshMap.current));
     addMeshToScene(scene, r.geometry, r.id, meshMap.current);
-    setSelectedId(r.id);
+    setSelectedId(r && r.id ? String(r.id) : null);
     refreshHistory();
     setStatus(`Loft criado entre ${sketchIds.length} perfis.`);
   };
@@ -548,7 +580,12 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
     }
     setActiveOp(opName);
     setBoolTarget(null);
-    setStatus(`→ ${OP_LABELS[opName]}: Base selecionada (#${selectedId.split("_")[1]}). Clique no sólido ferramenta no histórico.`);
+    
+    // Converte o ID para string de forma segura e extrai o número após o "_" se ele existir
+    const idStr = String(selectedId);
+    const idExibicao = idStr.includes("_") ? idStr.split("_")[1] : idStr;
+
+    setStatus(`→ ${OP_LABELS[opName]}: Base selecionada (#${idExibicao}). Clique no sólido ferramenta no histórico.`);
   };
 
   const confirmBoolOp = () => {
@@ -570,7 +607,7 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
     removeMeshFromScene(scene, selectedId, meshMap.current);
     removeMeshFromScene(scene, boolTarget, meshMap.current);
     addMeshToScene(scene, r.geometry, r.id, meshMap.current);
-    setSelectedId(r.id);
+    setSelectedId(r && r.id ? String(r.id) : null);
     setBoolTarget(null);
     setActiveOp(null);
     refreshHistory();
@@ -589,18 +626,31 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
    *   - Modo booleano (activeOp ativo): o segundo clique define o shape "ferramenta"
    */
   const handleHistoryClick = (id) => {
-    if (activeOp && selectedId && id !== selectedId) {
-      // Segundo clique no modo booleano → define o shape ferramenta
-      setBoolTarget(id);
-      setStatus(`✓ Ferramenta selecionada. Clique em 'Confirmar' para executar a ${OP_LABELS[activeOp]}.`);
-    } else if (activeOp && !selectedId) {
-      // Primeiro clique em modo booleano
-      setSelectedId(id);
-      setStatus(`✓ Base selecionada (${id.split("_")[1]}). Agora selecione a ferramenta.`);
-    } else {
-      setSelectedId(id);
+  if (!id) return;
+
+  // 🌟 PADRONIZAÇÃO DE ID: Se o ID recebido for um UUID longo ou objeto, 
+  // tenta extrair o ID numérico ou string padrão do sistema para bater com a lista do histórico
+  let safeId = String(id);
+  
+  // Se você passou um objeto de malha (mesh) por engano em vez do ID string
+  if (id && id.userData?.solidId) {
+    safeId = String(id.userData.solidId);
+  }
+
+  // LÓGICA ORIGINAL DO SEU MODELADOR (Apenas adaptada para usar o safeId):
+  if (activeOp) {
+    if (!selectedId) {
+      setSelectedId(safeId);
+      setStatus(`→ ${OP_LABELS[activeOp]}: Base selecionada (#${safeId.includes("_") ? safeId.split("_")[1] : safeId}). Clique no sólido ferramenta no histórico.`);
+    } else if (safeId !== selectedId) {
+      setBoolTarget(safeId);
+      setStatus(`→ ${OP_LABELS[activeOp]}: Pronto! Base (#${String(selectedId).includes("_") ? String(selectedId).split("_")[1] : selectedId}) e Ferramenta (#${safeId.includes("_") ? safeId.split("_")[1] : safeId}) prontas. Clique em Confirmar.`);
     }
-  };
+  } else {
+    setSelectedId(safeId);
+  }
+};
+
 
   const handleUndo = () => {
     const ed = edRef.current;
@@ -622,7 +672,7 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
     if (!r) { setStatus("Nada para refazer."); return; }
     if (r.geometry) {
       addMeshToScene(scene, r.geometry, r.id, meshMap.current);
-      setSelectedId(r.id);
+      setSelectedId(r && r.id ? String(r.id) : null);
     }
     refreshHistory();
     setStatus(`Refeito: ${OP_LABELS[r.type] ?? r.type}`);
@@ -757,7 +807,7 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
                   color: boolTarget ? "#fa4" : "#555",
                   marginTop: 3,
                 }}>
-                  ◐ FERRAMENTA: {boolTarget ? `#${boolTarget?.split("_")[1]}` : "(nenhuma)"}
+                FERRAMENTA: {boolTarget ? `#${String(boolTarget).split("_")[1]}` : "(nenhuma)"}
                 </div>
               </div>
             </div>
@@ -818,42 +868,54 @@ export default function VolumeEditorUI({ canvasRef, pendingSketch, onSketchConsu
         )}
       </div>
 
-      {/* History */}
+            {/* History */}
       <div style={{ ...S.section, flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
         <div style={S.sectionTitle}>
           Histórico ({history.length} op{history.length !== 1 ? "s" : ""})
         </div>
-        <div style={S.historyList}>
+        
+        {/* ADICIONAMOS A KEY DINÂMICA BEM AQUI: */}
+        <div style={S.historyList} key={`history_list_trigger_${history.length}`}>
           {history.length === 0 && (
             <div style={{ padding: "4px 8px", color: "#444" }}>— vazio —</div>
           )}
-          {history.map((op) => {
-            const isBase = op.id === selectedId;
-            const isTool = op.id === boolTarget;
-            return (
-              <div
-                key={op.id}
-                style={{
-                  ...S.historyItem(isBase || isTool),
-                  background: isTool ? "rgba(255, 170, 68, 0.1)" : isBase ? "rgba(68, 170, 255, 0.1)" : "transparent",
-                  color: isTool ? "#fa4" : isBase ? "#8af" : "#777",
-                  borderLeft: `3px solid ${isTool ? "#fa4" : isBase ? "#4a7abf" : "transparent"}`,
-                  cursor: "pointer",
-                  transition: "all 0.2s ease",
-                }}
-                onClick={() => handleHistoryClick(op.id)}
-                title={`ID: ${op.id}\n${activeOp ? (isBase ? "BASE da operação" : isTool ? "FERRAMENTA da operação" : "Clique para usar como ferramenta") : "Clique para selecionar"}`}
-              >
-                <span style={{ fontSize: "1rem", minWidth: 16 }}>
-                  {isTool ? "◆" : isBase ? "✓" : OP_ICONS[op.type] ?? "?"}
-                </span>
-                <span>{OP_LABELS[op.type] ?? op.type}</span>
-                <span style={{ marginLeft: "auto", color: "#444", fontSize: "0.68rem" }}>
-                  #{op.id.split("_")[1]}
-                </span>
-              </div>
-            );
-          })}
+
+        {/* Ajuste de segurança na linha 829 */}
+      {Array.isArray(history) && history.map((op) => {
+        const isBase = op.id === selectedId;
+        const isTool = op.id === boolTarget;
+        return (
+          <div
+            key={op.id}
+            onClick={() => typeof handleHistoryClick === "function" && handleHistoryClick(op.id)}
+            title={`ID: ${op.id}\n${activeOp ? (isBase ? "BASE da operação" : isTool ? "FERRAMENTA da operação" : "Clique para usar como ferramenta") : "Clique para selecionar"}`}
+            style={{
+              ...S.historyItem?.(isBase || isTool),
+              background: isTool ? "rgba(255, 170, 68, 0.1)" : isBase ? "rgba(68, 170, 255, 0.1)" : "#334155",
+              color: isTool ? "#fa4" : isBase ? "#8af" : "#ffffff",
+              borderLeft: `3px solid ${isTool ? "#fa4" : isBase ? "#4a7abf" : "transparent"}`,
+              cursor: "pointer",
+              transition: "all 0.2s ease",
+              padding: "8px",
+              margin: "4px 0",
+              display: "flex",
+              alignItems: "center",
+              borderRadius: "4px"
+            }}
+          >
+            <span style={{ fontSize: "1rem", minWidth: 16, marginRight: 8 }}>
+              {isTool ? "◆" : isBase ? "✓" : (typeof OP_ICONS !== "undefined" ? OP_ICONS[op.type] : "?")}
+            </span>
+            
+            <span>{typeof OP_LABELS !== "undefined" ? (OP_LABELS[op.type] ?? op.type) : "Primitivo"}</span>
+            
+            <span style={{ marginLeft: "auto", color: "#94a3b8", fontSize: "0.68rem" }}>
+              #{String(op.id).includes("_") ? String(op.id).split("_")[1] : String(op.id)}
+            </span>
+          </div>
+        );
+      })}
+
         </div>
       </div>
 

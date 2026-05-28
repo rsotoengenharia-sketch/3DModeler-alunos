@@ -119,7 +119,7 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
   const solidPlacementRef = useRef(null);
   const onSolidPlacedRef = useRef(null);
   const onSolidClickRef = useRef(null);
-
+  const currentSolidShapeRef = useRef(null);
   // Mantém callbacks sempre atualizados sem re-executar o useEffect pesado
   useEffect(() => { onSketchCommitRef.current = onSketchCommit; }, [onSketchCommit]);
   useEffect(() => { onToolChangeRef.current = onToolChange; }, [onToolChange]);
@@ -861,6 +861,7 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
 
           if (makeShape) {
             solidShape = makeShape.Shape();
+            currentSolidShapeRef.current = solidShape;
             makeShape.delete(); // Libera memória WASM imediatamente
           }
         }
@@ -872,18 +873,19 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
       // Checa dinamicamente se a função utilitária global ou local de conversão está ativa
       const triangulateFn = typeof shapeToThreeMesh === "function" ? shapeToThreeMesh : (window.shapeToThreeMesh || null);
 
-      if (solidShape && triangulateFn) {
+            if (solidShape && triangulateFn) {
         try {
           geometry = triangulateFn(openCascadeInstance, solidShape, 0.1);
           if (geometry) {
-            // Centraliza o ponto pivô para os controles de translação/rotação funcionarem corretamente na tela
-            geometry.center(); 
+            // 🌟 COMENTE OU APAGUE A LINHA ABAIXO:
+            // geometry.center(); 
           }
         } catch (meshErr) {
           console.error("[VolumeEditor] Erro na triangulação da forma do Open CASCADE:", meshErr);
           geometry = null;
         }
       }
+
 
       // Fallback de Segurança Robusto: Garante a criação do objeto visual mesmo se o gerador WASM falhar
       if (!geometry) {
@@ -972,12 +974,37 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
         if (worldPoint && placement) {
           console.log("[Solid] Posicionando sólido em:", worldPoint, "com placement:", placement);
           const mesh = createSolidMesh(scene, placement, worldPoint, pivot.quaternion, solidMeshes);
-          if (mesh) {
-            console.log("[Solid] Sólido adicionado à cena. Total na cena:", scene.children.length);
-            onSolidPlacedRef.current?.();
-          } else {
-            console.error("[Solid] Falha ao criar mesh");
-          }
+         if (mesh) {
+  console.log("[Solid] Sólido adicionado à cena. Total na cena:", scene.children.length);
+  
+  // Recupera o sólido matemático guardado no passo anterior
+  const occShape = currentSolidShapeRef.current;
+
+  // Injeta as informações cruciais dentro do próprio Objeto 3D (userData)
+  mesh.userData = {
+    ...mesh.userData,
+    solidId: mesh.userData?.solidId || mesh.id,
+    tipo: "Primitivo",
+    label: `Primitivo (${placement.type || 'Cubo'})`,
+    occShape: occShape 
+  };
+
+  // Dispara a função para o histórico
+  if (typeof onSolidPlaced === "function") {
+    onSolidPlaced(mesh);
+  }
+
+  // Limpa a referência do sólido matemático para o próximo
+  currentSolidShapeRef.current = null;
+
+  // CORREÇÃO AQUI: Em vez de tentar chamar como função, apenas limpe o objeto de posicionamento
+  if (solidPlacementRef.current) {
+    solidPlacementRef.current = null; 
+  }
+} else {
+  console.error("[Solid] Falha ao criar mesh");
+}
+
           solidPlacementRef.current = null;
           activeToolRef.current = "select";
           onToolChangeRef.current?.("select");
