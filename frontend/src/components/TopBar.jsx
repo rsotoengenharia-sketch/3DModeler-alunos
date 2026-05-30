@@ -21,6 +21,7 @@ import "./Toolbar.css";
 export default function TopBar({
   onExport,
   onImport,
+  onSnapshot,
   gridVisible,
   onGridToggle,
   workPlaneControls,
@@ -32,7 +33,8 @@ export default function TopBar({
       {/* Logo / nome da aplicação */}
       <div className="topbar-logo">
         <span className="topbar-logo-icon">◈</span>
-        3D Modeler
+        <span className="topbar-logo-title">3D Modeler</span>
+        <span className="topbar-logo-badge">Grupo 2</span>
       </div>
 
       <div className="topbar-sep" />
@@ -109,6 +111,20 @@ export default function TopBar({
         >
           <span className="topbar-btn-icon">⊡</span>
           <span className="topbar-btn-text">Plano</span>
+        </button>
+      </div>
+
+      <div className="topbar-sep" />
+
+      {/* Captura de tela */}
+      <div className="topbar-group">
+        <button
+          className="topbar-btn"
+          title="Capturar frame atual da viewport como PNG (snapshot_YYYYMMDD_HHMMSS.png)"
+          onClick={onSnapshot}
+        >
+          <span className="topbar-btn-icon">⊙</span>
+          <span className="topbar-btn-text">Snapshot</span>
         </button>
       </div>
 

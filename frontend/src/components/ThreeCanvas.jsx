@@ -99,6 +99,7 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
   const gridSnapRef           = useRef(false);
   const rebuildGridRef        = useRef();
   const cameraRef             = useRef(null);
+  const rendererRef           = useRef(null);
   const orbitControlsRef      = useRef(null);
   const workPlaneVisibleRef   = useRef(true);
   const activeToolRef         = useRef("select");
@@ -224,6 +225,40 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
     getOrbitControls:  () => orbitControlsRef.current,
     exportModel()       { return exportModelRef.current?.() ?? null; },
     importModel(data)   { return importModelRef.current?.(data) ?? false; },
+    async takeSnapshot() {
+      const r = rendererRef.current;
+      const scene = sceneInternalRef.current;
+      const camera = cameraRef.current;
+      if (!r || !scene || !camera) return;
+      r.render(scene, camera);
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, "0");
+      const ts = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+      const defaultName = `snapshot_${ts}.png`;
+
+      if (window.showSaveFilePicker) {
+        try {
+          const fileHandle = await window.showSaveFilePicker({
+            suggestedName: defaultName,
+            types: [{ description: "Imagem PNG", accept: { "image/png": [".png"] } }],
+          });
+          const blob = await new Promise((resolve) =>
+            r.domElement.toBlob(resolve, "image/png")
+          );
+          const writable = await fileHandle.createWritable();
+          await writable.write(blob);
+          await writable.close();
+        } catch (err) {
+          if (err.name !== "AbortError") console.error("Erro ao salvar snapshot:", err);
+        }
+      } else {
+        const dataUrl = r.domElement.toDataURL("image/png");
+        const a = document.createElement("a");
+        a.href = dataUrl;
+        a.download = defaultName;
+        a.click();
+      }
+    },
   }));
 
   // ── Setup principal (executa uma vez ao montar) ────────────────────────────
@@ -237,6 +272,7 @@ const ThreeCanvas = forwardRef(function ThreeCanvas(
       setupRenderers(container);
     sceneInternalRef.current = scene;
     cameraRef.current = camera;
+    rendererRef.current = renderer;
 
     // ── Pivot, grid e handles de canto ───────────────────────────────────────
     const { pivot, gridVisual, corners } =

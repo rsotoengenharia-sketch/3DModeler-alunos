@@ -311,6 +311,13 @@ export default function ThreeGrid(props) {
     else if (res?.ok) setMeshResult({ n_nodes: res.n_nodes, n_elements: res.n_elements });
   };
 
+  // ── Snapshot da viewport ───────────────────────────────────────────────────
+
+  /** Captura o frame atual da viewport e baixa como PNG com timestamp. */
+  const handleSnapshot = () => {
+    canvasRef.current?.takeSnapshot?.();
+  };
+
   // ── Export / Import de modelo ──────────────────────────────────────────────
 
   /** Exporta o modelo atual para um arquivo JSON disparando o download. */
@@ -387,6 +394,7 @@ export default function ThreeGrid(props) {
         <TopBar
           onExport={handleExport}
           onImport={handleImport}
+          onSnapshot={handleSnapshot}
           gridVisible={gridVisible}
           onGridToggle={handleGridToggle}
           workPlaneControls={workPlaneControls}

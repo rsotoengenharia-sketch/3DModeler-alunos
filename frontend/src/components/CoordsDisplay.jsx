@@ -252,7 +252,7 @@ export default function CoordsDisplay({
       <StepField
         label="Space"
         value={gridSize}
-        unit=""
+        unit="m"
         onCommit={onGridSizeChange}
       />
       <ToggleBtn

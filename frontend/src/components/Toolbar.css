@@ -194,19 +194,42 @@
 .topbar-logo {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 12px 0 4px;
-  border-right: 1px solid #202020;
+  gap: 8px;
+  padding: 0 16px 0 6px;
+  border-right: 1px solid #1a1a1a;
   height: 100%;
-  color: #5a9af5;
-  font-family: monospace;
-  font-size: 0.78rem;
-  font-weight: bold;
-  letter-spacing: 0.06em;
   white-space: nowrap;
 }
 
-.topbar-logo-icon { font-size: 1rem; }
+.topbar-logo-icon {
+  font-size: 1.15rem;
+  color: #38bdf8;
+  filter: drop-shadow(0 0 5px rgba(56, 189, 248, 0.65));
+  line-height: 1;
+}
+
+.topbar-logo-title {
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  color: #dde4ef;
+  text-transform: uppercase;
+}
+
+.topbar-logo-badge {
+  background: rgba(56, 189, 248, 0.09);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  color: #38bdf8;
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  font-size: 0.52rem;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  padding: 2px 7px;
+  border-radius: 4px;
+  text-transform: uppercase;
+  line-height: 1.5;
+}
 
 /* Separador vertical */
 .topbar-sep {
