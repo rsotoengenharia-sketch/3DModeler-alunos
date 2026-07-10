@@ -633,6 +633,7 @@ export default function IfcPanel({
           ))}
         </select>
         {(elemType === "wall" ||
+          elemType === "partition" ||
           elemType === "slab" ||
           elemType === "beam" ||
           elemType === "column") && (

@@ -59,6 +59,8 @@ export const ifcApi = {
   // ---------- geometria ----------
   createWall: (id, params) =>
     req("POST", `/ifc/models/${id}/geometry/wall`, params),
+  createPartition: (id, params) =>
+    req("POST", `/ifc/models/${id}/geometry/partition`, params),
   createSlab: (id, params) =>
     req("POST", `/ifc/models/${id}/geometry/slab`, params),
   createColumn: (id, params) =>

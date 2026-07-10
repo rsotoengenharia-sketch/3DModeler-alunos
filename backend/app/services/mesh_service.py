@@ -29,10 +29,14 @@ def _accumulate_bbox(verts: list[float], bb_min: list[float], bb_max: list[float
 
 
 def _product_dict(f: ifcopenshell.file, guid: str, ent_id: int, verts, faces) -> dict:
+    inst = f.by_id(ent_id)
     return {
         "guid": guid,
         "id": ent_id,
-        "type": f.by_id(ent_id).is_a(),
+        "type": inst.is_a(),
+        # PredefinedType permite ao frontend distinguir subtipos (ex.: vedação
+        # PARTITIONING vs. parede estrutural). None em tipos sem esse atributo.
+        "predefined_type": getattr(inst, "PredefinedType", None),
         "vertices": verts,
         "indices": faces,
     }

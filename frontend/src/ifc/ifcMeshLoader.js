@@ -21,7 +21,17 @@ const TYPE_COLORS = {
 };
 const DEFAULT_COLOR = 0xd1d5db;
 
-export function colorForType(type) {
+// Cor da vedação (IfcWall com PredefinedType=PARTITIONING), para distingui-la
+// da parede estrutural (cinza).
+const PARTITION_COLOR = 0x22c55e; // verde
+
+export function colorForType(type, predefinedType) {
+  if (
+    (type === "IfcWall" || type === "IfcWallStandardCase") &&
+    predefinedType === "PARTITIONING"
+  ) {
+    return PARTITION_COLOR;
+  }
   return TYPE_COLORS[type] ?? DEFAULT_COLOR;
 }
 
@@ -53,7 +63,7 @@ export function meshFromProduct(product) {
   geo.computeBoundingSphere();
 
   const mat = new THREE.MeshStandardMaterial({
-    color: colorForType(product.type),
+    color: colorForType(product.type, product.predefined_type),
     metalness: 0.0,
     roughness: 0.85,
     side: THREE.DoubleSide,
@@ -67,6 +77,7 @@ export function meshFromProduct(product) {
     guid: product.guid,
     id: product.id,
     type: product.type,
+    predefinedType: product.predefined_type,
   };
   return mesh;
 }

@@ -107,7 +107,9 @@ export class IfcSceneManager {
     // restaura cor do anterior
     if (this.selectedGuid && this.items.has(this.selectedGuid)) {
       const prev = this.items.get(this.selectedGuid).mesh;
-      prev.material.color.setHex(colorForType(prev.userData.ifc.type));
+      prev.material.color.setHex(
+        colorForType(prev.userData.ifc.type, prev.userData.ifc.predefinedType)
+      );
       prev.material.emissive?.setHex(0x000000);
     }
     this.selectedGuid = guid;

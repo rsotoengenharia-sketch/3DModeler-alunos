@@ -60,6 +60,28 @@ def test_wall_has_geometry_in_mesh():
     assert bb["max"][0] - bb["min"][0] > 0
 
 
+def test_partition_has_predefined_type():
+    """Vedação: IfcWall com PredefinedType=PARTITIONING, visível no mesh e nos atributos."""
+    mid = _new_model()
+    r = client.post(
+        f"/ifc/models/{mid}/geometry/partition",
+        json={"name": "V", "length": 5, "height": 3, "thickness": 0.15},
+    )
+    assert r.status_code == 200, r.text
+    guid = r.json()["guid"]
+
+    mesh = client.get(f"/ifc/models/{mid}/mesh").json()
+    assert len(mesh["products"]) == 1
+    prod = mesh["products"][0]
+    assert prod["type"] == "IfcWall"
+    assert prod["predefined_type"] == "PARTITIONING"
+    assert len(prod["vertices"]) > 0
+    assert len(prod["indices"]) > 0
+
+    detail = client.get(f"/ifc/models/{mid}/entity/{guid}").json()
+    assert detail["attributes"].get("PredefinedType") == "PARTITIONING"
+
+
 def test_placement_moves_bbox():
     """Fase 2: editar placement desloca o bbox do produto."""
     mid = _new_model()

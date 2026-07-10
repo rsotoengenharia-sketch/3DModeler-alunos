@@ -123,6 +123,45 @@ def create_wall(
     return wall
 
 
+def create_partition(
+    entry: ModelEntry,
+    name: str | None,
+    length: float,
+    height: float,
+    thickness: float,
+    position=(0.0, 0.0, 0.0),
+    rotation_z: float = 0.0,
+    storey_guid: str | None = None,
+) -> ifcopenshell.entity_instance:
+    """Cria um IfcWall de VEDAÇÃO (PredefinedType=PARTITIONING) — não estrutural.
+
+    Espelha `create_wall`: mesma representação extrudada e placement, distinta
+    apenas pelo PredefinedType, que a separa da parede estrutural.
+    """
+    with mutate(entry) as f:
+        body = get_body_context(f)
+        wall = ifcopenshell.api.run(
+            "root.create_entity",
+            f,
+            ifc_class="IfcWall",
+            name=name,
+            predefined_type="PARTITIONING",
+        )
+        rep = ifcopenshell.api.run(
+            "geometry.add_wall_representation",
+            f,
+            context=body,
+            length=length,
+            height=height,
+            thickness=thickness,
+        )
+        ifcopenshell.api.run(
+            "geometry.assign_representation", f, product=wall, representation=rep
+        )
+        place_product(f, wall, matrix_from(position, rotation_z), storey_guid)
+    return wall
+
+
 def create_slab(
     entry: ModelEntry,
     name: str | None,

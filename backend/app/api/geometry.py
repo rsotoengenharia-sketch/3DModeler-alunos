@@ -8,6 +8,7 @@ from app.api.deps import get_entry
 from app.models.schemas import (
     CreateBeamRequest,
     CreateColumnRequest,
+    CreatePartitionRequest,
     CreateSlabRequest,
     CreateWallGeomRequest,
     EditDimensionsRequest,
@@ -34,6 +35,26 @@ def create_wall(req: CreateWallGeomRequest, entry: ModelEntry = Depends(get_entr
         )
     except RuntimeError as e:
         raise HTTPException(400, f"falha ao criar parede: {e}")
+    return {"ok": True, "guid": wall.GlobalId, "id": wall.id()}
+
+
+@router.post("/partition")
+def create_partition(
+    req: CreatePartitionRequest, entry: ModelEntry = Depends(get_entry)
+):
+    try:
+        wall = geo.create_partition(
+            entry,
+            name=req.name,
+            length=req.length,
+            height=req.height,
+            thickness=req.thickness,
+            position=tuple(req.position),
+            rotation_z=req.rotation_z,
+            storey_guid=req.storey_guid,
+        )
+    except RuntimeError as e:
+        raise HTTPException(400, f"falha ao criar vedação: {e}")
     return {"ok": True, "guid": wall.GlobalId, "id": wall.id()}
 
 

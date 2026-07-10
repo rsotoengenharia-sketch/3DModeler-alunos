@@ -10,12 +10,14 @@
  * objeto — não há `if` por tipo na UI.
  */
 import { wallTool } from "./wallTool.js";
+import { partitionTool } from "./partitionTool.js";
 import { slabTool } from "./slabTool.js";
 import { beamTool } from "./beamTool.js";
 import { columnTool } from "./columnTool.js";
 
 export const INSERTION_TOOLS = {
   [wallTool.id]: wallTool,
+  [partitionTool.id]: partitionTool,
   [slabTool.id]: slabTool,
   [beamTool.id]: beamTool,
   [columnTool.id]: columnTool,

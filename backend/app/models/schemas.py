@@ -52,6 +52,17 @@ class CreateWallGeomRequest(BaseModel):
     storey_guid: str | None = None
 
 
+class CreatePartitionRequest(BaseModel):
+    # Vedação: mesmo IfcWall, mas PredefinedType=PARTITIONING (não estrutural).
+    name: str | None = None
+    length: float = Field(default=5.0, gt=0)
+    height: float = Field(default=3.0, gt=0)
+    thickness: float = Field(default=0.15, gt=0)  # vedação mais fina que a parede
+    position: list[float] = Field(default=[0.0, 0.0, 0.0], min_length=3, max_length=3)
+    rotation_z: float = 0.0  # radianos, em torno de Z
+    storey_guid: str | None = None
+
+
 class EditPlacementRequest(BaseModel):
     guid: str
     # absoluto: matrix[16] OU position(+rotation_z). relativo (gizmo): translate
