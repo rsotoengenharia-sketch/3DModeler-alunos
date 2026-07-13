@@ -56,6 +56,13 @@ def tessellate(f: ifcopenshell.file) -> dict[str, Any]:
 
     while True:
         shape = iterator.get()
+        # Aberturas (IfcOpeningElement) são emitidas pelo iterator como caixas
+        # sólidas; renderizá-las taparia o furo que elas abrem na parede. O vão
+        # já aparece na malha da própria parede (boolean do tessellator).
+        if f.by_id(shape.id).is_a("IfcOpeningElement"):
+            if not iterator.next():
+                break
+            continue
         verts = list(shape.geometry.verts)
         faces = list(shape.geometry.faces)
         _accumulate_bbox(verts, bb_min, bb_max)

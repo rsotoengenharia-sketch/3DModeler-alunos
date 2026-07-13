@@ -102,6 +102,30 @@ export class IfcSceneManager {
     return hits.length ? hits[0].object.userData.ifc.guid : null;
   }
 
+  /**
+   * Como `pick`, mas devolve o hit completo: guid/tipo do produto + o ponto do
+   * mundo (m) e a normal atingidos. Usado pela ferramenta de porta/janela para
+   * escolher a parede hospedeira e o ponto de inserção por raycast.
+   * @returns {{guid:string, type:string, predefinedType:?string,
+   *   point:number[], normal:?number[]}|null}
+   */
+  pickHit(raycaster) {
+    const meshes = [...this.items.values()].map((i) => i.mesh);
+    const hits = raycaster.intersectObjects(meshes, false);
+    if (!hits.length) return null;
+    const hit = hits[0];
+    const ifc = hit.object.userData.ifc;
+    return {
+      guid: ifc.guid,
+      type: ifc.type,
+      predefinedType: ifc.predefinedType,
+      point: [hit.point.x, hit.point.y, hit.point.z],
+      normal: hit.face
+        ? [hit.face.normal.x, hit.face.normal.y, hit.face.normal.z]
+        : null,
+    };
+  }
+
   /** Destaca o produto `guid` (ou limpa o destaque se null). */
   setSelected(guid) {
     // restaura cor do anterior

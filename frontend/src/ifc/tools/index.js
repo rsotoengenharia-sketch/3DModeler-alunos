@@ -12,13 +12,18 @@
 import { wallTool } from "./wallTool.js";
 import { partitionTool } from "./partitionTool.js";
 import { slabTool } from "./slabTool.js";
+import { floorTool } from "./floorTool.js";
 import { beamTool } from "./beamTool.js";
 import { columnTool } from "./columnTool.js";
+import { doorTool, windowTool } from "./fillingTool.js";
 
 export const INSERTION_TOOLS = {
   [wallTool.id]: wallTool,
   [partitionTool.id]: partitionTool,
   [slabTool.id]: slabTool,
+  [floorTool.id]: floorTool,
   [beamTool.id]: beamTool,
   [columnTool.id]: columnTool,
+  [doorTool.id]: doorTool,
+  [windowTool.id]: windowTool,
 };

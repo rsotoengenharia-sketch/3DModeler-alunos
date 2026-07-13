@@ -162,6 +162,266 @@ def create_partition(
     return wall
 
 
+def _wall_extents(f, wall) -> tuple[float, float, float]:
+    """Lê (comprimento, espessura, base_z) da parede, em metros.
+
+    Vale para paredes deste app, sempre geradas por `add_wall_representation`:
+    um `IfcExtrudedAreaSolid` com perfil `IfcArbitraryClosedProfileDef` cujos
+    pontos são (0,0),(0,t),(L,t),(L,0). O comprimento é a extensão em X do
+    perfil, a espessura a extensão em Y e a base_z a cota Z da extrusão.
+    """
+    scale = ifcopenshell.util.unit.calculate_unit_scale(f)  # file unit -> m
+    rep = ifcopenshell.util.representation.get_representation(
+        wall, "Model", "Body", "MODEL_VIEW"
+    )
+    if rep is None or not rep.Items:
+        raise ValueError("parede sem representação Body")
+    solid = rep.Items[0]
+    if not solid.is_a("IfcExtrudedAreaSolid"):
+        raise ValueError(
+            f"representação inesperada da parede: {solid.is_a()} "
+            "(esperado IfcExtrudedAreaSolid)"
+        )
+    profile = solid.SweptArea
+    if not profile.is_a("IfcArbitraryClosedProfileDef"):
+        raise ValueError(
+            f"perfil inesperado da parede: {profile.is_a()} "
+            "(esperado IfcArbitraryClosedProfileDef)"
+        )
+    coords = profile.OuterCurve.Points.CoordList
+    xs = [c[0] for c in coords]
+    ys = [c[1] for c in coords]
+    length = (max(xs) - min(xs)) * scale
+    thickness = (max(ys) - min(ys)) * scale
+    base_z = solid.Position.Location.Coordinates[2] * scale
+    return length, thickness, base_z
+
+
+def _wall_local_placement(f, wall, dx: float, dy: float, dz: float) -> np.ndarray:
+    """Matriz mundo = placement da parede @ translação local (dx,dy,dz) em metros.
+
+    Alinha os eixos locais da parede (X=comprimento, Y=espessura, Z=altura) e
+    desloca no frame dela, para posicionar vãos e esquadrias acompanhando a
+    rotação/posição da parede hospedeira.
+    """
+    scale = ifcopenshell.util.unit.calculate_unit_scale(f)  # file unit -> m
+    m_wall = np.array(
+        ifcopenshell.util.placement.get_local_placement(wall.ObjectPlacement),
+        dtype=float,
+    )
+    m_wall[:3, 3] *= scale  # unidades do arquivo -> metros
+    t_local = np.eye(4)
+    t_local[:3, 3] = [dx, dy, dz]
+    return m_wall @ t_local
+
+
+def _offset_from_point(f, wall, point) -> float:
+    """Projeta um ponto do mundo (m) no eixo do comprimento (X local) da parede.
+
+    Permite ao frontend mandar o ponto do raycast na parede em vez de calcular o
+    offset — a projeção acompanha a rotação/posição da parede hospedeira.
+    """
+    scale = ifcopenshell.util.unit.calculate_unit_scale(f)  # file unit -> m
+    m = np.array(
+        ifcopenshell.util.placement.get_local_placement(wall.ObjectPlacement),
+        dtype=float,
+    )
+    m[:3, 3] *= scale  # unidades do arquivo -> metros
+    local = np.linalg.inv(m) @ np.array(
+        [point[0], point[1], point[2], 1.0], dtype=float
+    )
+    return float(local[0])
+
+
+def _add_opening(
+    f,
+    wall,
+    width: float,
+    height: float,
+    sill: float = 0.0,
+    offset: float | None = None,
+    folga: float = 0.04,
+    name: str | None = None,
+    point: list[float] | None = None,
+) -> tuple[ifcopenshell.entity_instance, float, float, float]:
+    """Cria a abertura, posiciona no frame da parede e a fura (add_feature).
+
+    Opera sobre um arquivo já aberto (sem `mutate` próprio) para ser reusada por
+    `create_opening` (MARCO 1) e por `create_door`/`create_window` (esquadria +
+    add_filling) dentro de uma única transação. Devolve
+    `(opening, offset_resolvido, thickness, base_z)` para o chamador alinhar a
+    esquadria com o mesmo vão.
+
+    O centro do vão vem de `point` (ponto do mundo, projetado no eixo da parede),
+    ou de `offset` (m ao longo do comprimento), ou o meio da parede. O offset é
+    mantido dentro da parede para o vão não vazar pelas pontas.
+    """
+    body = get_body_context(f)
+    length, thickness, base_z = _wall_extents(f, wall)
+    if point is not None:
+        offset = _offset_from_point(f, wall, point)
+    if offset is None:
+        offset = length / 2.0
+    if width < length:  # mantém o vão inteiro dentro da parede
+        offset = min(max(offset, width / 2.0), length - width / 2.0)
+
+    opening = ifcopenshell.api.run(
+        "root.create_entity", f, ifc_class="IfcOpeningElement", name=name
+    )
+    rep = ifcopenshell.api.run(
+        "geometry.add_wall_representation",
+        f,
+        context=body,
+        length=width,
+        height=height,
+        thickness=thickness + folga,  # atravessa as duas faces (sem coplanar)
+    )
+    ifcopenshell.api.run(
+        "geometry.assign_representation", f, product=opening, representation=rep
+    )
+    # borda esquerda em offset-width/2; -folga/2 centraliza o box na espessura;
+    # base em base_z+sill.
+    m_opening = _wall_local_placement(
+        f, wall, offset - width / 2.0, -folga / 2.0, base_z + sill
+    )
+    ifcopenshell.api.run(
+        "geometry.edit_object_placement", f, product=opening, matrix=m_opening
+    )
+    # Fura a parede: cria o IfcRelVoidsElement (o tessellator subtrai o vão).
+    ifcopenshell.api.run("feature.add_feature", f, feature=opening, element=wall)
+    return opening, offset, thickness, base_z
+
+
+def create_opening(
+    entry: ModelEntry,
+    host_guid: str,
+    width: float,
+    height: float,
+    sill: float = 0.0,
+    offset: float | None = None,
+    folga: float = 0.04,
+    name: str | None = None,
+    point: list[float] | None = None,
+) -> ifcopenshell.entity_instance:
+    """Cria um IfcOpeningElement que atravessa a parede e a fura (add_feature).
+
+    Wrapper transacional sobre `_add_opening`. Devolve o IfcOpeningElement (o
+    guid da parede o chamador já tem).
+    """
+    with mutate(entry) as f:
+        wall = f.by_guid(host_guid)
+        opening, *_ = _add_opening(
+            f, wall, width, height, sill=sill, offset=offset, folga=folga,
+            name=name, point=point,
+        )
+    return opening
+
+
+def _create_filling(
+    entry: ModelEntry,
+    ifc_class: str,
+    host_guid: str,
+    width: float,
+    height: float,
+    sill: float,
+    offset: float | None,
+    folga: float,
+    panel_thickness: float,
+    name: str | None,
+    storey_guid: str | None,
+    point: list[float] | None = None,
+) -> tuple[ifcopenshell.entity_instance, ifcopenshell.entity_instance]:
+    """Fura a parede e preenche o vão com uma esquadria (IfcDoor/IfcWindow).
+
+    Numa única transação: cria a abertura (`_add_opening` → add_feature), cria a
+    esquadria como caixa fina (`panel_thickness`) centrada na espessura da parede
+    e no mesmo vão, e liga as duas com `feature.add_filling`. Devolve
+    `(esquadria, opening)`.
+    """
+    with mutate(entry) as f:
+        wall = f.by_guid(host_guid)
+        body = get_body_context(f)
+        opening, offset, thickness, base_z = _add_opening(
+            f, wall, width, height, sill=sill, offset=offset, folga=folga,
+            point=point,
+        )
+
+        esquadria = ifcopenshell.api.run(
+            "root.create_entity", f, ifc_class=ifc_class, name=name
+        )
+        rep = ifcopenshell.api.run(
+            "geometry.add_wall_representation",
+            f,
+            context=body,
+            length=width,
+            height=height,
+            thickness=panel_thickness,
+        )
+        ifcopenshell.api.run(
+            "geometry.assign_representation", f, product=esquadria, representation=rep
+        )
+        # painel fino centrado na espessura da parede; mesmo vão da abertura.
+        m = _wall_local_placement(
+            f,
+            wall,
+            offset - width / 2.0,
+            (thickness - panel_thickness) / 2.0,
+            base_z + sill,
+        )
+        ifcopenshell.api.run(
+            "geometry.edit_object_placement", f, product=esquadria, matrix=m
+        )
+        _assign_storey(f, esquadria, storey_guid)
+        # Preenche o vão: cria o IfcRelFillsElement (esquadria acompanha o vão).
+        ifcopenshell.api.run(
+            "feature.add_filling", f, opening=opening, element=esquadria
+        )
+    return esquadria, opening
+
+
+def create_door(
+    entry: ModelEntry,
+    host_guid: str,
+    width: float = 0.9,
+    height: float = 2.1,
+    sill: float = 0.0,
+    offset: float | None = None,
+    folga: float = 0.04,
+    panel_thickness: float = 0.05,
+    name: str | None = None,
+    storey_guid: str | None = None,
+    point: list[float] | None = None,
+) -> tuple[ifcopenshell.entity_instance, ifcopenshell.entity_instance]:
+    """Cria uma IfcDoor que fura e preenche a parede hospedeira."""
+    return _create_filling(
+        entry, "IfcDoor", host_guid, width, height, sill, offset, folga,
+        panel_thickness, name, storey_guid, point=point,
+    )
+
+
+def create_window(
+    entry: ModelEntry,
+    host_guid: str,
+    width: float = 1.2,
+    height: float = 1.2,
+    sill: float = 1.0,
+    offset: float | None = None,
+    folga: float = 0.04,
+    panel_thickness: float = 0.05,
+    name: str | None = None,
+    storey_guid: str | None = None,
+    point: list[float] | None = None,
+) -> tuple[ifcopenshell.entity_instance, ifcopenshell.entity_instance]:
+    """Cria uma IfcWindow que fura e preenche a parede hospedeira.
+
+    Difere da porta pelo peitoril (`sill`) padrão ~1.0 m e pela classe IFC.
+    """
+    return _create_filling(
+        entry, "IfcWindow", host_guid, width, height, sill, offset, folga,
+        panel_thickness, name, storey_guid, point=point,
+    )
+
+
 def create_slab(
     entry: ModelEntry,
     name: str | None,
@@ -188,6 +448,55 @@ def create_slab(
         else:
             if len(polyline) < 3:
                 raise ValueError("polyline da laje precisa de ao menos 3 pontos")
+            slab_polyline = []
+            for point in polyline:
+                if len(point) < 2:
+                    raise ValueError("cada ponto da polyline precisa ter x e y")
+                slab_polyline.append((float(point[0]), float(point[1])))
+        rep = ifcopenshell.api.run(
+            "geometry.add_slab_representation",
+            f,
+            context=body,
+            depth=thickness,
+            polyline=slab_polyline,
+        )
+        ifcopenshell.api.run(
+            "geometry.assign_representation", f, product=slab, representation=rep
+        )
+        place_product(f, slab, matrix_from(position, rotation_z), storey_guid)
+    return slab
+
+
+def create_floor(
+    entry: ModelEntry,
+    name: str | None,
+    length: float,
+    width: float,
+    thickness: float,
+    polyline: list[list[float]] | None = None,
+    position=(0.0, 0.0, 0.0),
+    rotation_z: float = 0.0,
+    storey_guid: str | None = None,
+) -> ifcopenshell.entity_instance:
+    """Cria um IfcSlab de PISO (PredefinedType=FLOOR).
+
+    Espelha `create_slab`: mesma representacao extrudada e placement, distinta
+    apenas pelo PredefinedType, que a separa da laje generica.
+    """
+    with mutate(entry) as f:
+        body = get_body_context(f)
+        slab = ifcopenshell.api.run(
+            "root.create_entity",
+            f,
+            ifc_class="IfcSlab",
+            name=name,
+            predefined_type="FLOOR",
+        )
+        if polyline is None:
+            slab_polyline = [(0.0, 0.0), (length, 0.0), (length, width), (0.0, width)]
+        else:
+            if len(polyline) < 3:
+                raise ValueError("polyline do piso precisa de ao menos 3 pontos")
             slab_polyline = []
             for point in polyline:
                 if len(point) < 2:

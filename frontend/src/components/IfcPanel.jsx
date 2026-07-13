@@ -635,6 +635,7 @@ export default function IfcPanel({
         {(elemType === "wall" ||
           elemType === "partition" ||
           elemType === "slab" ||
+          elemType === "floor" ||
           elemType === "beam" ||
           elemType === "column") && (
           <label style={S.fieldWide}>

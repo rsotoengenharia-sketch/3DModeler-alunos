@@ -8,7 +8,11 @@ from app.api.deps import get_entry
 from app.models.schemas import (
     CreateBeamRequest,
     CreateColumnRequest,
+    CreateDoorRequest,
+    CreateFloorRequest,
+    CreateOpeningRequest,
     CreatePartitionRequest,
+    CreateWindowRequest,
     CreateSlabRequest,
     CreateWallGeomRequest,
     EditDimensionsRequest,
@@ -58,6 +62,94 @@ def create_partition(
     return {"ok": True, "guid": wall.GlobalId, "id": wall.id()}
 
 
+@router.post("/opening")
+def create_opening(req: CreateOpeningRequest, entry: ModelEntry = Depends(get_entry)):
+    try:
+        opening = geo.create_opening(
+            entry,
+            host_guid=req.host_guid,
+            width=req.width,
+            height=req.height,
+            sill=req.sill,
+            offset=req.offset,
+            folga=req.folga,
+            name=req.name,
+            point=req.point,
+        )
+    except RuntimeError as e:
+        raise HTTPException(404, f"parede hospedeira não encontrada: {e}")
+    except ValueError as e:
+        raise HTTPException(400, f"falha ao criar abertura: {e}")
+    # affected_guids: só a parede furada precisa retessellar (a abertura não é
+    # renderizada).
+    return {
+        "ok": True,
+        "opening_guid": opening.GlobalId,
+        "host_guid": req.host_guid,
+        "affected_guids": [req.host_guid],
+    }
+
+
+@router.post("/door")
+def create_door(req: CreateDoorRequest, entry: ModelEntry = Depends(get_entry)):
+    try:
+        door, opening = geo.create_door(
+            entry,
+            host_guid=req.host_guid,
+            width=req.width,
+            height=req.height,
+            sill=req.sill,
+            offset=req.offset,
+            folga=req.folga,
+            panel_thickness=req.panel_thickness,
+            name=req.name,
+            storey_guid=req.storey_guid,
+            point=req.point,
+        )
+    except RuntimeError as e:
+        raise HTTPException(404, f"parede hospedeira não encontrada: {e}")
+    except ValueError as e:
+        raise HTTPException(400, f"falha ao criar porta: {e}")
+    return {
+        "ok": True,
+        "guid": door.GlobalId,
+        "id": door.id(),
+        "opening_guid": opening.GlobalId,
+        "host_guid": req.host_guid,
+        "affected_guids": [req.host_guid, door.GlobalId],
+    }
+
+
+@router.post("/window")
+def create_window(req: CreateWindowRequest, entry: ModelEntry = Depends(get_entry)):
+    try:
+        window, opening = geo.create_window(
+            entry,
+            host_guid=req.host_guid,
+            width=req.width,
+            height=req.height,
+            sill=req.sill,
+            offset=req.offset,
+            folga=req.folga,
+            panel_thickness=req.panel_thickness,
+            name=req.name,
+            storey_guid=req.storey_guid,
+            point=req.point,
+        )
+    except RuntimeError as e:
+        raise HTTPException(404, f"parede hospedeira não encontrada: {e}")
+    except ValueError as e:
+        raise HTTPException(400, f"falha ao criar janela: {e}")
+    return {
+        "ok": True,
+        "guid": window.GlobalId,
+        "id": window.id(),
+        "opening_guid": opening.GlobalId,
+        "host_guid": req.host_guid,
+        "affected_guids": [req.host_guid, window.GlobalId],
+    }
+
+
 @router.post("/slab")
 def create_slab(req: CreateSlabRequest, entry: ModelEntry = Depends(get_entry)):
     try:
@@ -74,6 +166,25 @@ def create_slab(req: CreateSlabRequest, entry: ModelEntry = Depends(get_entry)):
         )
     except (RuntimeError, ValueError) as e:
         raise HTTPException(400, f"falha ao criar laje: {e}")
+    return {"ok": True, "guid": slab.GlobalId, "id": slab.id()}
+
+
+@router.post("/floor")
+def create_floor(req: CreateFloorRequest, entry: ModelEntry = Depends(get_entry)):
+    try:
+        slab = geo.create_floor(
+            entry,
+            name=req.name,
+            length=req.length,
+            width=req.width,
+            thickness=req.thickness,
+            polyline=req.polyline,
+            position=tuple(req.position),
+            rotation_z=req.rotation_z,
+            storey_guid=req.storey_guid,
+        )
+    except (RuntimeError, ValueError) as e:
+        raise HTTPException(400, f"falha ao criar piso: {e}")
     return {"ok": True, "guid": slab.GlobalId, "id": slab.id()}
 
 

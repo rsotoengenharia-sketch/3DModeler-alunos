@@ -63,8 +63,14 @@ export const ifcApi = {
     req("POST", `/ifc/models/${id}/geometry/partition`, params),
   createSlab: (id, params) =>
     req("POST", `/ifc/models/${id}/geometry/slab`, params),
+  createFloor: (id, params) =>
+    req("POST", `/ifc/models/${id}/geometry/floor`, params),
   createColumn: (id, params) =>
     req("POST", `/ifc/models/${id}/geometry/column`, params),
+  createDoor: (id, params) =>
+    req("POST", `/ifc/models/${id}/geometry/door`, params),
+  createWindow: (id, params) =>
+    req("POST", `/ifc/models/${id}/geometry/window`, params),
   createBeam: (id, params) =>
     req("POST", `/ifc/models/${id}/geometry/beam`, params),
   editPlacement: (id, params) =>

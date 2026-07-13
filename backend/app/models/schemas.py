@@ -63,6 +63,48 @@ class CreatePartitionRequest(BaseModel):
     storey_guid: str | None = None
 
 
+class CreateOpeningRequest(BaseModel):
+    # Vão real: IfcOpeningElement que atravessa a parede hospedeira e a fura.
+    name: str | None = None
+    host_guid: str  # parede a furar
+    width: float = Field(default=0.9, gt=0)
+    height: float = Field(default=2.1, gt=0)
+    sill: float = Field(default=0.0, ge=0)  # base do vão no frame local (m)
+    offset: float | None = None  # centro ao longo do comprimento; None = meio
+    # ponto do mundo (m) do raycast; se dado, o backend projeta no eixo da parede
+    # e ignora `offset`.
+    point: list[float] | None = Field(default=None, min_length=3, max_length=3)
+    folga: float = Field(default=0.04, gt=0)  # sobra p/ atravessar as duas faces
+
+
+class CreateDoorRequest(BaseModel):
+    # Porta: IfcDoor que fura a parede hospedeira e preenche o vão (add_filling).
+    name: str | None = None
+    host_guid: str  # parede a furar
+    width: float = Field(default=0.9, gt=0)
+    height: float = Field(default=2.1, gt=0)
+    sill: float = Field(default=0.0, ge=0)  # peitoril; 0 = base da parede
+    offset: float | None = None  # centro ao longo do comprimento; None = meio
+    point: list[float] | None = Field(default=None, min_length=3, max_length=3)
+    folga: float = Field(default=0.04, gt=0)
+    panel_thickness: float = Field(default=0.05, gt=0)  # espessura do painel
+    storey_guid: str | None = None
+
+
+class CreateWindowRequest(BaseModel):
+    # Janela: IfcWindow que fura a parede hospedeira e preenche o vão.
+    name: str | None = None
+    host_guid: str  # parede a furar
+    width: float = Field(default=1.2, gt=0)
+    height: float = Field(default=1.2, gt=0)
+    sill: float = Field(default=1.0, ge=0)  # peitoril padrão da janela (m)
+    offset: float | None = None  # centro ao longo do comprimento; None = meio
+    point: list[float] | None = Field(default=None, min_length=3, max_length=3)
+    folga: float = Field(default=0.04, gt=0)
+    panel_thickness: float = Field(default=0.05, gt=0)
+    storey_guid: str | None = None
+
+
 class EditPlacementRequest(BaseModel):
     guid: str
     # absoluto: matrix[16] OU position(+rotation_z). relativo (gizmo): translate
@@ -84,6 +126,18 @@ class EditDimensionsRequest(BaseModel):
 
 
 class CreateSlabRequest(BaseModel):
+    name: str | None = None
+    length: float = Field(default=4.0, gt=0)
+    width: float = Field(default=3.0, gt=0)
+    thickness: float = Field(default=0.25, gt=0)
+    polyline: list[list[float]] | None = Field(default=None, min_length=3)
+    position: list[float] = Field(default=[0.0, 0.0, 0.0], min_length=3, max_length=3)
+    rotation_z: float = 0.0
+    storey_guid: str | None = None
+
+
+class CreateFloorRequest(BaseModel):
+    # Piso: mesmo IfcSlab, mas PredefinedType=FLOOR (distinto da laje generica).
     name: str | None = None
     length: float = Field(default=4.0, gt=0)
     width: float = Field(default=3.0, gt=0)

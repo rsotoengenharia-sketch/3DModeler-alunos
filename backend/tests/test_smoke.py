@@ -82,6 +82,169 @@ def test_partition_has_predefined_type():
     assert detail["attributes"].get("PredefinedType") == "PARTITIONING"
 
 
+def test_floor_has_predefined_type():
+    """Piso: IfcSlab com PredefinedType=FLOOR, visível no mesh e nos atributos."""
+    mid = _new_model()
+    r = client.post(
+        f"/ifc/models/{mid}/geometry/floor",
+        json={"name": "P", "length": 4, "width": 3, "thickness": 0.25},
+    )
+    assert r.status_code == 200, r.text
+    guid = r.json()["guid"]
+
+    mesh = client.get(f"/ifc/models/{mid}/mesh").json()
+    assert len(mesh["products"]) == 1
+    prod = mesh["products"][0]
+    assert prod["type"] == "IfcSlab"
+    assert prod["predefined_type"] == "FLOOR"
+    assert len(prod["vertices"]) > 0
+    assert len(prod["indices"]) > 0
+
+    detail = client.get(f"/ifc/models/{mid}/entity/{guid}").json()
+    assert detail["attributes"].get("PredefinedType") == "FLOOR"
+
+
+def test_opening_holes_host_wall():
+    """Vão real: IfcOpeningElement fura a parede (mais triângulos) e a abertura
+    não é renderizada no mesh do modelo."""
+    mid = _new_model()
+    wguid = client.post(
+        f"/ifc/models/{mid}/geometry/wall",
+        json={"name": "W", "length": 5, "height": 3, "thickness": 0.2},
+    ).json()["guid"]
+
+    def wall_tris():
+        prod = client.get(f"/ifc/models/{mid}/mesh/{wguid}").json()["products"][0]
+        return len(prod["indices"]) // 3
+
+    tris_before = wall_tris()
+
+    r = client.post(
+        f"/ifc/models/{mid}/geometry/opening",
+        json={"host_guid": wguid, "width": 0.9, "height": 2.1},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["opening_guid"]
+    assert r.json()["affected_guids"] == [wguid]
+
+    # parede volta furada: o boolean adiciona faces em torno do vão
+    assert wall_tris() > tris_before
+
+    # a abertura não aparece na malha do modelo; a parede sim
+    mesh = client.get(f"/ifc/models/{mid}/mesh").json()
+    types = [p["type"] for p in mesh["products"]]
+    assert "IfcWall" in types
+    assert "IfcOpeningElement" not in types
+
+
+def test_opening_unknown_host_returns_404():
+    """host_guid inexistente → 404 (by_guid → RuntimeError)."""
+    mid = _new_model()
+    r = client.post(
+        f"/ifc/models/{mid}/geometry/opening",
+        json={"host_guid": "0" * 22, "width": 0.9, "height": 2.1},
+    )
+    assert r.status_code == 404
+
+
+def test_door_fills_opening_and_holes_wall():
+    """Porta: fura a parede (mais triângulos), cria IfcDoor + IfcRelFillsElement,
+    e a abertura não é renderizada no mesh."""
+    mid = _new_model()
+    wguid = client.post(
+        f"/ifc/models/{mid}/geometry/wall",
+        json={"name": "W", "length": 5, "height": 3, "thickness": 0.2},
+    ).json()["guid"]
+
+    def wall_tris():
+        prod = client.get(f"/ifc/models/{mid}/mesh/{wguid}").json()["products"][0]
+        return len(prod["indices"]) // 3
+
+    tris_before = wall_tris()
+
+    r = client.post(
+        f"/ifc/models/{mid}/geometry/door", json={"host_guid": wguid}
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    dguid = body["guid"]
+    assert body["opening_guid"] and body["affected_guids"] == [wguid, dguid]
+
+    # parede furada
+    assert wall_tris() > tris_before
+
+    # relação de preenchimento criada
+    fills = client.get(f"/ifc/models/{mid}/entities?type=IfcRelFillsElement").json()
+    assert len(fills) == 1
+
+    # mesh do modelo: parede e porta presentes; abertura não renderizada
+    mesh = client.get(f"/ifc/models/{mid}/mesh").json()
+    types = [p["type"] for p in mesh["products"]]
+    assert "IfcWall" in types and "IfcDoor" in types
+    assert "IfcOpeningElement" not in types
+
+    detail = client.get(f"/ifc/models/{mid}/entity/{dguid}").json()
+    assert detail["type"] == "IfcDoor"
+
+
+def test_window_sits_at_sill_height():
+    """Janela: peitoril (sill) posiciona a base do vão na cota Z esperada."""
+    mid = _new_model()
+    wguid = client.post(
+        f"/ifc/models/{mid}/geometry/wall",
+        json={"name": "W", "length": 5, "height": 3, "thickness": 0.2},
+    ).json()["guid"]
+
+    r = client.post(
+        f"/ifc/models/{mid}/geometry/window",
+        json={"host_guid": wguid, "width": 1.2, "height": 1.2, "sill": 1.0},
+    )
+    assert r.status_code == 200, r.text
+    winguid = r.json()["guid"]
+
+    win = client.get(f"/ifc/models/{mid}/mesh/{winguid}").json()
+    assert win["products"][0]["type"] == "IfcWindow"
+    # base do vidro no peitoril; topo em sill+height
+    assert abs(win["bbox"]["min"][2] - 1.0) < 1e-6
+    assert abs(win["bbox"]["max"][2] - 2.2) < 1e-6
+
+
+def test_door_point_projects_onto_rotated_wall():
+    """`point` (mundo) é projetado no eixo da parede rotacionada → o vão cai no
+    offset local esperado, não no eixo do mundo."""
+    import math
+
+    mid = _new_model()
+    # parede girada 90° na origem: eixo local X aponta para +Y do mundo
+    wguid = client.post(
+        f"/ifc/models/{mid}/geometry/wall",
+        json={"name": "W", "length": 5, "height": 3, "thickness": 0.2,
+              "position": [0, 0, 0], "rotation_z": math.pi / 2},
+    ).json()["guid"]
+
+    # ponto do mundo a 3.5 m ao longo do eixo da parede (ou seja, y=3.5)
+    r = client.post(
+        f"/ifc/models/{mid}/geometry/door",
+        json={"host_guid": wguid, "width": 0.9, "point": [0.0, 3.5, 1.0]},
+    )
+    assert r.status_code == 200, r.text
+    dguid = r.json()["guid"]
+
+    # a porta deve estar centrada em ~y=3.5 (span da porta ≈ 0.9 ao longo de Y)
+    bb = client.get(f"/ifc/models/{mid}/mesh/{dguid}").json()["bbox"]
+    cy = (bb["min"][1] + bb["max"][1]) / 2
+    assert abs(cy - 3.5) < 1e-6
+
+
+def test_door_unknown_host_returns_404():
+    """host_guid inexistente em /door → 404."""
+    mid = _new_model()
+    r = client.post(
+        f"/ifc/models/{mid}/geometry/door", json={"host_guid": "0" * 22}
+    )
+    assert r.status_code == 404
+
+
 def test_placement_moves_bbox():
     """Fase 2: editar placement desloca o bbox do produto."""
     mid = _new_model()

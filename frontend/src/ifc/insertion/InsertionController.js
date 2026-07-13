@@ -15,6 +15,7 @@
  *   getActiveLevel, getForm, getModelId, getElementsCount, getManager,
  *   firstStorey, refreshLists, setStatus, setBusy, setInsertMode, onError
  */
+import * as THREE from "three";
 import { PreviewLayer } from "./PreviewLayer.js";
 import { WALL_HEIGHT_PIXEL_SCALE } from "./constants.js";
 import {
@@ -33,6 +34,9 @@ export class InsertionController {
     this.ctx = null;
     this.active = false;
     this.submitting = false;
+    // raycaster reusado por ctx.pick (seleção de parede hospedeira)
+    this._ray = new THREE.Raycaster();
+    this._ndc = new THREE.Vector2();
   }
 
   // ── ciclo de vida dos listeners ───────────────────────────────────────────
@@ -150,8 +154,14 @@ export class InsertionController {
       d.setStatus(`Criando ${label.toLowerCase()}…`);
       const id = d.getModelId();
       const storey = payload.storey_guid ?? (await d.firstStorey(id));
-      const { guid } = await apiFn(id, { ...payload, storey_guid: storey });
-      d.getManager()?.replaceProduct(await d.api.productMesh(id, guid));
+      const res = await apiFn(id, { ...payload, storey_guid: storey });
+      const { guid, affected_guids } = res;
+      // Alguns endpoints (porta/janela) também mudam outros produtos — ex.: a
+      // parede hospedeira, que volta furada. Retessella todos os afetados.
+      const mgr = d.getManager();
+      for (const g of affected_guids ?? [guid]) {
+        mgr?.replaceProduct(await d.api.productMesh(id, g));
+      }
       await d.refreshLists(id);
       this.end();
       d.setStatus(`${label} ${guid.slice(0, 8)} criado(a).`);
@@ -189,12 +199,28 @@ export class InsertionController {
         }),
       snapHeight: (raw) => snappedWallHeight(d.getLevels(), level, raw),
       commit: (apiFn, payload, label) => this.commit(apiFn, payload, label),
+      // Raycast contra as malhas IFC → hit rico (parede hospedeira + ponto do
+      // mundo). Usado pela ferramenta de porta/janela.
+      pick: (ev) => this._pickHit(ev),
     };
     // altura corrente a partir do arraste vertical (parede/pilar)
     ctx.dragHeight = (ev) =>
       (Number(ctx.form?.height) || 3) +
       (ctx.heightStartY - ev.clientY) * WALL_HEIGHT_PIXEL_SCALE;
     return ctx;
+  }
+
+  /** Raycast a partir do evento para o hit rico do produto (ou null). */
+  _pickHit(ev) {
+    const camera = this.deps.getCamera();
+    const dom = this.deps.getDom();
+    const mgr = this.deps.getManager();
+    if (!camera || !dom || !mgr) return null;
+    const rect = dom.getBoundingClientRect();
+    this._ndc.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+    this._ndc.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+    this._ray.setFromCamera(this._ndc, camera);
+    return mgr.pickHit(this._ray);
   }
 
   _snapPointsOnLevel(level) {

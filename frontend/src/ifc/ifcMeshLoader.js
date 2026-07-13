@@ -25,12 +25,19 @@ const DEFAULT_COLOR = 0xd1d5db;
 // da parede estrutural (cinza).
 const PARTITION_COLOR = 0x22c55e; // verde
 
+// Cor do piso (IfcSlab com PredefinedType=FLOOR), para distingui-lo da laje
+// genérica (azul).
+const FLOOR_COLOR = 0x2dd4bf; // teal
+
 export function colorForType(type, predefinedType) {
   if (
     (type === "IfcWall" || type === "IfcWallStandardCase") &&
     predefinedType === "PARTITIONING"
   ) {
     return PARTITION_COLOR;
+  }
+  if (type === "IfcSlab" && predefinedType === "FLOOR") {
+    return FLOOR_COLOR;
   }
   return TYPE_COLORS[type] ?? DEFAULT_COLOR;
 }
