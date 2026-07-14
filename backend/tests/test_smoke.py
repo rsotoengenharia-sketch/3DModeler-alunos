@@ -187,6 +187,23 @@ def test_door_fills_opening_and_holes_wall():
     assert detail["type"] == "IfcDoor"
 
 
+def test_door_gets_white_surface_style():
+    """A esquadria recebe um IfcSurfaceStyle branco (cor no leitor de IFC)."""
+    mid = _new_model()
+    wguid = client.post(
+        f"/ifc/models/{mid}/geometry/wall", json={"name": "W"}
+    ).json()["guid"]
+    client.post(f"/ifc/models/{mid}/geometry/door", json={"host_guid": wguid})
+
+    styles = client.get(f"/ifc/models/{mid}/entities?type=IfcSurfaceStyle").json()
+    assert any(s["name"] == "Esquadria Branca" for s in styles)
+    # estilo ligado à geometria (styled item) e reusado (não duplica por porta)
+    assert client.get(f"/ifc/models/{mid}/entities?type=IfcStyledItem").json()
+    client.post(f"/ifc/models/{mid}/geometry/door", json={"host_guid": wguid})
+    styles2 = client.get(f"/ifc/models/{mid}/entities?type=IfcSurfaceStyle").json()
+    assert len([s for s in styles2 if s["name"] == "Esquadria Branca"]) == 1
+
+
 def test_window_sits_at_sill_height():
     """Janela: peitoril (sill) posiciona a base do vão na cota Z esperada."""
     mid = _new_model()

@@ -15,8 +15,8 @@ const TYPE_COLORS = {
   IfcSlab: 0x60a5fa, // azul
   IfcColumn: 0xf59e0b, // âmbar
   IfcBeam: 0xf97316, // laranja
-  IfcWindow: 0x38bdf8, // ciano
-  IfcDoor: 0xa78bfa, // roxo
+  IfcWindow: 0xffffff, // branco (destaque no modelo e no leitor de IFC)
+  IfcDoor: 0xffffff, // branco (destaque no modelo e no leitor de IFC)
   IfcRoof: 0xef4444, // vermelho
 };
 const DEFAULT_COLOR = 0xd1d5db;

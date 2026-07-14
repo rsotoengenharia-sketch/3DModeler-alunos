@@ -27,8 +27,8 @@ function drawMarker(ctx, point, color) {
   );
   ctx.preview.begin("ifc-filling-marker").solid(geo, {
     fill: color,
-    edge: 0xffffff,
-    opacity: 0.6,
+    edge: 0x475569, // aresta escura p/ o marcador branco não sumir
+    opacity: 0.7,
   });
 }
 
@@ -92,7 +92,7 @@ export const doorTool = makeFillingTool({
   prefix: "P",
   apiKey: "createDoor",
   defaults: { width: 0.9, height: 2.1, sill: 0 },
-  color: 0xa78bfa, // roxo (IfcDoor)
+  color: 0xffffff, // branco (IfcDoor)
 });
 
 export const windowTool = makeFillingTool({
@@ -101,5 +101,5 @@ export const windowTool = makeFillingTool({
   prefix: "J",
   apiKey: "createWindow",
   defaults: { width: 1.2, height: 1.2, sill: 1.0 },
-  color: 0x38bdf8, // ciano (IfcWindow)
+  color: 0xffffff, // branco (IfcWindow)
 });

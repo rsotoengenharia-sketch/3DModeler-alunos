@@ -215,6 +215,32 @@ def _wall_local_placement(f, wall, dx: float, dy: float, dz: float) -> np.ndarra
     return m_wall @ t_local
 
 
+_WHITE_STYLE_NAME = "Esquadria Branca"
+
+
+def _white_style(f):
+    """Get-or-create um IfcSurfaceStyle branco opaco (uma vez por arquivo).
+
+    Assim porta/janela saem brancas também no leitor de IFC (o viewport usa a
+    cor de `ifcMeshLoader.colorForType`; o arquivo IFC precisa do estilo).
+    """
+    for s in f.by_type("IfcSurfaceStyle"):
+        if s.Name == _WHITE_STYLE_NAME:
+            return s
+    style = ifcopenshell.api.run("style.add_style", f, name=_WHITE_STYLE_NAME)
+    ifcopenshell.api.run(
+        "style.add_surface_style",
+        f,
+        style=style,
+        ifc_class="IfcSurfaceStyleShading",
+        attributes={
+            "SurfaceColour": {"Name": None, "Red": 1.0, "Green": 1.0, "Blue": 1.0},
+            "Transparency": 0.0,
+        },
+    )
+    return style
+
+
 def _offset_from_point(f, wall, point) -> float:
     """Projeta um ponto do mundo (m) no eixo do comprimento (X local) da parede.
 
@@ -359,6 +385,13 @@ def _create_filling(
         )
         ifcopenshell.api.run(
             "geometry.assign_representation", f, product=esquadria, representation=rep
+        )
+        # cor branca da esquadria no arquivo IFC (destaque no leitor).
+        ifcopenshell.api.run(
+            "style.assign_representation_styles",
+            f,
+            shape_representation=rep,
+            styles=[_white_style(f)],
         )
         # painel fino centrado na espessura da parede; mesmo vão da abertura.
         m = _wall_local_placement(
