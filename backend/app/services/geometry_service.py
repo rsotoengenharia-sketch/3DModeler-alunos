@@ -216,6 +216,7 @@ def _wall_local_placement(f, wall, dx: float, dy: float, dz: float) -> np.ndarra
 
 
 _WHITE_STYLE_NAME = "Esquadria Branca"
+_METAL_STYLE_NAME = "Maçaneta Metálica"
 
 
 def _white_style(f):
@@ -235,6 +236,25 @@ def _white_style(f):
         ifc_class="IfcSurfaceStyleShading",
         attributes={
             "SurfaceColour": {"Name": None, "Red": 1.0, "Green": 1.0, "Blue": 1.0},
+            "Transparency": 0.0,
+        },
+    )
+    return style
+
+
+def _metal_style(f):
+    """Get-or-create um IfcSurfaceStyle metálico (cinza escuro) para a maçaneta."""
+    for s in f.by_type("IfcSurfaceStyle"):
+        if s.Name == _METAL_STYLE_NAME:
+            return s
+    style = ifcopenshell.api.run("style.add_style", f, name=_METAL_STYLE_NAME)
+    ifcopenshell.api.run(
+        "style.add_surface_style",
+        f,
+        style=style,
+        ifc_class="IfcSurfaceStyleShading",
+        attributes={
+            "SurfaceColour": {"Name": None, "Red": 0.55, "Green": 0.57, "Blue": 0.62},
             "Transparency": 0.0,
         },
     )
@@ -405,6 +425,7 @@ def _create_filling(
             "geometry.edit_object_placement", f, product=esquadria, matrix=m
         )
         _assign_storey(f, esquadria, storey_guid)
+
         # Preenche o vão: cria o IfcRelFillsElement (esquadria acompanha o vão).
         ifcopenshell.api.run(
             "feature.add_filling", f, opening=opening, element=esquadria
